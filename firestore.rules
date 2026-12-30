@@ -103,7 +103,7 @@ service cloud.firestore {
           'ownerId', 'businessName', 'businessEmail', 'businessPhone', 'businessAddress',
           'businessTaxId', 'businessType', 'userName', 'userPhone', 'currency',
           'taxRate', 'invoicePrefix', 'invoiceTheme', 'enableGst', 'enableWarehouse',
-          'enableBranch', 'enableSuppliers', 'enableInvoicePopup',
+          'enableBranch', 'enableSuppliers', 'enableInvoicePopup', 'useBlueTheme',
           'enableBillCancellation', 'enableBillRefunds', 'requireBillActionPin',
           'billActionPinHash', 'billActionPinSalt',
           'setupComplete', 'createdAt', 'updatedAt'
@@ -126,6 +126,7 @@ service cloud.firestore {
         && data.enableBranch is bool
         && data.enableSuppliers is bool
         && data.enableInvoicePopup is bool
+        && (!('useBlueTheme' in data) || data.useBlueTheme is bool)
         && (!('enableBillCancellation' in data) || data.enableBillCancellation is bool)
         && (!('enableBillRefunds' in data) || data.enableBillRefunds is bool)
         && (!('requireBillActionPin' in data) || data.requireBillActionPin is bool)
@@ -511,7 +512,7 @@ service cloud.firestore {
                 'businessName', 'businessEmail', 'businessPhone', 'businessAddress',
                 'businessTaxId', 'businessType', 'userName', 'userPhone', 'currency',
                 'taxRate', 'invoicePrefix', 'invoiceTheme', 'enableGst', 'enableWarehouse',
-                'enableBranch', 'enableSuppliers', 'enableInvoicePopup',
+                'enableBranch', 'enableSuppliers', 'enableInvoicePopup', 'useBlueTheme',
                 'enableBillCancellation', 'enableBillRefunds', 'requireBillActionPin',
                 'billActionPinHash', 'billActionPinSalt',
                 'setupComplete', 'updatedAt'

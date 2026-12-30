@@ -3,7 +3,12 @@ import { Save, LifeBuoy, Mail, ShieldCheck } from 'lucide-react';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { BugSeverity, InvoiceTheme, PageRoute, WorkspaceSettings } from '../../types';
 import { getUserFriendlyError } from '../../lib/firebase';
-import { BUSINESS_TYPE_OPTIONS, isCafeBusinessType } from '../../lib/theme';
+import {
+  BUSINESS_TYPE_OPTIONS,
+  applyBrandTheme,
+  isCafeBusinessType,
+  isCafeThemeActive,
+} from '../../lib/theme';
 import {
   PageHeader,
   inputClass,
@@ -33,6 +38,13 @@ export function SettingsView({
       setTaxRateDraft(String(settings.taxRate ?? 18));
     }
   }, [settings]);
+
+  // Revert unsaved live theme preview cleanly when leaving Settings
+  useEffect(() => {
+    return () => {
+      applyBrandTheme(isCafeThemeActive(settings?.businessType, settings?.useBlueTheme));
+    };
+  }, [settings?.businessType, settings?.useBlueTheme]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,13 +119,18 @@ export function SettingsView({
                 value={form.businessType || 'Retail'}
                 onChange={(e) => {
                   const nextType = e.target.value;
-                  setForm((p) => ({
-                    ...p,
-                    businessType: nextType,
-                    ...(isCafeBusinessType(nextType) && !isCafeBusinessType(p.businessType)
-                      ? { invoiceTheme: 'thermal' as InvoiceTheme }
-                      : {}),
-                  }));
+                  setForm((p) => {
+                    const nextUseBlue = isCafeBusinessType(nextType) ? Boolean(p.useBlueTheme) : false;
+                    applyBrandTheme(isCafeThemeActive(nextType, nextUseBlue));
+                    return {
+                      ...p,
+                      businessType: nextType,
+                      useBlueTheme: nextUseBlue,
+                      ...(isCafeBusinessType(nextType) && !isCafeBusinessType(p.businessType)
+                        ? { invoiceTheme: 'thermal' as InvoiceTheme }
+                        : {}),
+                    };
+                  });
                 }}
                 className={selectClass}
               >
@@ -176,6 +193,50 @@ export function SettingsView({
               className={textareaClass}
             />
           </div>
+          {isCafeBusinessType(form.businessType) && (
+            <div className="pt-3 border-t border-[#EEF2F6] flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-[#0F172A]">Cafe Theme Color</p>
+                <p className="text-xs text-[#475569]">
+                  Choose between the default crimson red Cafe theme or switch manually to the royal blue theme.
+                </p>
+              </div>
+              <div className="inline-flex items-center p-1 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] gap-1 shrink-0" role="group" aria-label="Cafe theme color">
+                <button
+                  type="button"
+                  aria-pressed={!form.useBlueTheme}
+                  onClick={() => {
+                    setForm((p) => ({ ...p, useBlueTheme: false }));
+                    applyBrandTheme(true);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-xs font-semibold transition-all ${
+                    !form.useBlueTheme
+                      ? 'bg-red-600 text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span className={`w-2.5 h-2.5 rounded-full ${!form.useBlueTheme ? 'bg-white' : 'bg-red-600'}`} />
+                  Red (Cafe)
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={Boolean(form.useBlueTheme)}
+                  onClick={() => {
+                    setForm((p) => ({ ...p, useBlueTheme: true }));
+                    applyBrandTheme(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-xs font-semibold transition-all ${
+                    form.useBlueTheme
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span className={`w-2.5 h-2.5 rounded-full ${form.useBlueTheme ? 'bg-white' : 'bg-blue-600'}`} />
+                  Blue
+                </button>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Billing & Invoice */}

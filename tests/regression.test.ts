@@ -1190,13 +1190,13 @@ test('Cafe business category enables scoped warm crimson red theme across app, s
   assert.match(cssSrc, /html\[data-theme="cafe"\]\s*\.hover\\:bg-\\\[\\#1D4ED8\\\]:hover/);
   assert.match(cssSrc, /html\[data-theme="cafe"\]\s*\.business-summary-card/);
 
-  // App syncs theme only for signed-in Cafe users and resets on sign-out / unmount
-  assert.match(appSrc, /applyBrandTheme\(Boolean\(user && isCafeBusinessType\(settings\?\.businessType\)\)\)/);
+  // App syncs theme only for signed-in Cafe users (unless Blue Theme override is enabled) and resets on sign-out / unmount
+  assert.match(appSrc, /applyBrandTheme\(Boolean\(user && isCafeThemeActive\(settings\?\.businessType, settings\?\.useBlueTheme\)\)\)/);
   assert.match(appSrc, /return \(\) => applyBrandTheme\(false\)/);
 
   // Setup Wizard renders BUSINESS_TYPE_OPTIONS and previews theme live on selection
   assert.match(wizardSrc, /BUSINESS_TYPE_OPTIONS\.map/);
-  assert.match(wizardSrc, /applyBrandTheme\(isCafeBusinessType\(businessType\)\)/);
+  assert.match(wizardSrc, /applyBrandTheme\(isCafeThemeActive\(businessType, settings\?\.useBlueTheme\)\)/);
 
   // Settings uses select dropdown with BUSINESS_TYPE_OPTIONS and preserves legacy custom values
   assert.match(settingsSrc, /<select[\s\S]*id="settings-business-type"/);
@@ -1998,3 +1998,42 @@ test('hidden bug fixes: payroll chart parity, expense date fallbacks, safe Sheet
   const portalSrc = read('src/components/admin/AdminPortal.tsx');
   assert.doesNotMatch(portalSrc, /Reconnecting to sync server/);
 });
+
+test('cafe category supports manual blue theme override across settings, theme helper, rules, and blueprint', async () => {
+  const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+  const { isCafeThemeActive, isCafeBusinessType } = await import('../src/lib/theme.ts');
+
+  assert.equal(isCafeBusinessType('Cafe'), true);
+  assert.equal(isCafeBusinessType('Restaurant'), true);
+  assert.equal(isCafeThemeActive('Cafe', false), true);
+  assert.equal(isCafeThemeActive('Cafe', undefined), true);
+  assert.equal(isCafeThemeActive('Cafe', true), false);
+  assert.equal(isCafeThemeActive('Restaurant', true), false);
+  assert.equal(isCafeThemeActive('Retail', false), false);
+  assert.equal(isCafeThemeActive('Retail', true), false);
+
+  assert.match(read('src/components/pages/SettingsAndSupportViews.tsx'), /Cafe Theme Color/);
+  assert.match(read('src/components/pages/SettingsAndSupportViews.tsx'), /useBlueTheme/);
+  assert.match(read('src/components/pages/SettingsAndSupportViews.tsx'), /bg-blue-600/);
+  assert.match(read('src/context/WorkspaceContext.tsx'), /useBlueTheme: Boolean\(patch\.useBlueTheme/);
+  assert.match(read('src/App.tsx'), /isCafeThemeActive\(settings\?\.businessType, settings\?\.useBlueTheme\)/);
+  assert.match(read('src/components/pages/DashboardView.tsx'), /isCafeThemeActive\(settings\?\.businessType, settings\?\.useBlueTheme\)/);
+  assert.match(read('src/components/pages/FinanceViews.tsx'), /isCafeThemeActive\(settings\?\.businessType, settings\?\.useBlueTheme\)/);
+  assert.match(read('firebase-blueprint.json'), /"useBlueTheme": \{ "type": "boolean" \}/);
+  assert.match(read('firestore.rules'), /\(!\('useBlueTheme' in data\) \|\| data\.useBlueTheme is bool\)/);
+});
+
+test('public repo hygiene: firebase-applet-config.json is gitignored and example template contains no real credentials', () => {
+  const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+  const gitignoreSrc = read('.gitignore');
+  assert.match(gitignoreSrc, /^firebase-applet-config\.json$/m);
+  assert.match(gitignoreSrc, /^!firebase-applet-config\.example\.json$/m);
+
+  const exampleCfg = JSON.parse(read('firebase-applet-config.example.json')) as Record<string, string>;
+  for (const [k, v] of Object.entries(exampleCfg)) {
+    assert.equal(v, '', `Expected empty placeholder for ${k}`);
+  }
+  assert.doesNotMatch(read('.env.example'), /AIza|GOCSPX|sk-/);
+});
+
+

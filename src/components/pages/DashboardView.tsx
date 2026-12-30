@@ -44,7 +44,7 @@ import { formatCurrency } from '../../lib/validation';
 import { roundCurrency } from '../../lib/billing';
 import { computeProfitRollup, parseLocalMonthDate } from '../../lib/auditHelpers';
 import { getNetSaleTotal, getRefundedAmount, isInactiveSaleStatus } from '../../lib/billPermissions';
-import { getBrandPalette, isCafeBusinessType } from '../../lib/theme';
+import { getBrandPalette, isCafeThemeActive } from '../../lib/theme';
 import { cn } from '../../lib/utils';
 import { PageRoute, Product, Sale } from '../../types';
 import { StatusBadge, EmptyState, TableSkeleton, Modal, primaryBtnClass, secondaryBtnClass } from '../ui/WorkspaceUI';
@@ -113,7 +113,7 @@ export function DashboardView({
   const { settings, sales, products, clients, expenses, payroll, dataLoading } = useWorkspace();
   const currency = settings?.currency || '₹';
   const currencyCode = getCurrencyCode(currency);
-  const isCafeTheme = isCafeBusinessType(settings?.businessType);
+  const isCafeTheme = isCafeThemeActive(settings?.businessType, settings?.useBlueTheme);
   const palette = getBrandPalette(isCafeTheme);
 
   const [productQuery, setProductQuery] = useState('');

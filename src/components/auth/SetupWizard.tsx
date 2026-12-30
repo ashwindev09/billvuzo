@@ -8,6 +8,7 @@ import {
   applyBrandTheme,
   getDefaultInvoiceTheme,
   isCafeBusinessType,
+  isCafeThemeActive,
 } from '../../lib/theme';
 import { inputClass, labelClass, primaryBtnClass, secondaryBtnClass, selectClass } from '../ui/WorkspaceUI';
 
@@ -65,14 +66,14 @@ export function SetupWizard({
   }, [settings]);
 
   useEffect(() => {
-    applyBrandTheme(isCafeBusinessType(businessType));
-  }, [businessType]);
+    applyBrandTheme(isCafeThemeActive(businessType, settings?.useBlueTheme));
+  }, [businessType, settings?.useBlueTheme]);
 
   useEffect(() => {
     return () => {
-      applyBrandTheme(isCafeBusinessType(settings?.businessType));
+      applyBrandTheme(isCafeThemeActive(settings?.businessType, settings?.useBlueTheme));
     };
-  }, [settings?.businessType]);
+  }, [settings?.businessType, settings?.useBlueTheme]);
 
   const markDirty = (field: string) => {
     dirtyFieldsRef.current.add(field);

@@ -71,6 +71,7 @@ export interface WorkspaceSettings {
   enableBranch: boolean;
   enableSuppliers: boolean;
   enableInvoicePopup: boolean;
+  useBlueTheme?: boolean;
   enableBillCancellation?: boolean;
   enableBillRefunds?: boolean;
   requireBillActionPin?: boolean;

@@ -24,6 +24,14 @@ export function isCafeBusinessType(businessType?: string | null): boolean {
   return CAFE_THEME_TYPES.has(businessType.trim().toLowerCase());
 }
 
+export function isCafeThemeActive(
+  businessType?: string | null,
+  useBlueTheme?: boolean | null
+): boolean {
+  if (!isCafeBusinessType(businessType)) return false;
+  return !useBlueTheme;
+}
+
 export function getDefaultInvoiceTheme(businessType?: string | null): 'standard' | 'thermal' {
   return isCafeBusinessType(businessType) ? 'thermal' : 'standard';
 }

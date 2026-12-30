@@ -28,7 +28,7 @@ import {
   isSafeGoogleSheetsUrl,
 } from '../../lib/validation';
 import { roundCurrency } from '../../lib/billing';
-import { getBrandPalette, isCafeBusinessType } from '../../lib/theme';
+import { getBrandPalette, isCafeThemeActive } from '../../lib/theme';
 import {
   getNetSaleTax,
   getNetSaleTotal,
@@ -418,7 +418,7 @@ type RangePreset = '7d' | '30d' | '90d' | 'all';
 export function ReportsView({ onNotify }: NotifyProps) {
   const { settings, sales, expenses, payroll } = useWorkspace();
   const currency = settings?.currency || '₹';
-  const isCafeTheme = isCafeBusinessType(settings?.businessType);
+  const isCafeTheme = isCafeThemeActive(settings?.businessType, settings?.useBlueTheme);
   const palette = getBrandPalette(isCafeTheme);
 
   const [range, setRange] = useState<RangePreset>('30d');

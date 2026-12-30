@@ -67,6 +67,7 @@
         "enableBranch": { "type": "boolean" },
         "enableSuppliers": { "type": "boolean" },
         "enableInvoicePopup": { "type": "boolean" },
+        "useBlueTheme": { "type": "boolean" },
         "enableBillCancellation": { "type": "boolean" },
         "enableBillRefunds": { "type": "boolean" },
         "requireBillActionPin": { "type": "boolean" },

@@ -4,7 +4,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
 import { purgePrimaryAdminAccountData } from './lib/adminCleanup';
-import { applyBrandTheme, isCafeBusinessType } from './lib/theme';
+import { applyBrandTheme, isCafeThemeActive } from './lib/theme';
 import { syncDocumentSeo } from './lib/seo';
 import { BrandMark } from './components/BrandMark';
 import { AppShell } from './components/shell/AppShell';
@@ -185,9 +185,9 @@ function AppRouter({
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   useEffect(() => {
-    applyBrandTheme(Boolean(user && isCafeBusinessType(settings?.businessType)));
+    applyBrandTheme(Boolean(user && isCafeThemeActive(settings?.businessType, settings?.useBlueTheme)));
     return () => applyBrandTheme(false);
-  }, [user, settings?.businessType]);
+  }, [user, settings?.businessType, settings?.useBlueTheme]);
 
   useEffect(() => {
     if (!user) {

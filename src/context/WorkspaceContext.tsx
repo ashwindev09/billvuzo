@@ -99,6 +99,7 @@ export const DEFAULT_SETTINGS = (uid: string, email = ''): WorkspaceSettings => 
   enableBranch: false,
   enableSuppliers: true,
   enableInvoicePopup: true,
+  useBlueTheme: false,
   enableBillCancellation: true,
   enableBillRefunds: true,
   requireBillActionPin: false,
@@ -684,6 +685,7 @@ export function WorkspaceProvider({
         enableBranch: Boolean(patch.enableBranch ?? base.enableBranch),
         enableSuppliers: Boolean(patch.enableSuppliers ?? base.enableSuppliers),
         enableInvoicePopup: Boolean(patch.enableInvoicePopup ?? base.enableInvoicePopup),
+        useBlueTheme: Boolean(patch.useBlueTheme ?? base.useBlueTheme ?? false),
         enableBillCancellation: (patch.enableBillCancellation ?? base.enableBillCancellation) !== false,
         enableBillRefunds: (patch.enableBillRefunds ?? base.enableBillRefunds) !== false,
         requireBillActionPin: Boolean(
