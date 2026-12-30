@@ -1,0 +1,437 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "Admin Marker",
+      "description": "Protected document marking a platform administrator UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "AppConfig": {
+      "title": "App Config",
+      "description": "Global platform configuration and optional announcement banner.",
+      "type": "object",
+      "properties": {
+        "announcement": { "type": "string", "maxLength": 500 },
+        "maintenanceMode": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["announcement", "maintenanceMode", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user account profile.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "businessName": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 400 },
+        "currency": { "type": "string", "maxLength": 8 },
+        "totalRevenue": { "type": "number" },
+        "totalExpenses": { "type": "number" },
+        "totalProfit": { "type": "number" },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "isSuspended": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "email", "displayName", "role", "isSuspended", "createdAt", "updatedAt"]
+    },
+    "WorkspaceSettings": {
+      "title": "Workspace Settings",
+      "description": "Per-business configuration, tax settings, and enabled ERP modules.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "maxLength": 160 },
+        "businessEmail": { "type": "string", "maxLength": 200 },
+        "businessPhone": { "type": "string", "maxLength": 40 },
+        "businessAddress": { "type": "string", "maxLength": 400 },
+        "businessTaxId": { "type": "string", "maxLength": 80 },
+        "businessType": { "type": "string", "maxLength": 80 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userPhone": { "type": "string", "maxLength": 40 },
+        "currency": { "type": "string", "maxLength": 8 },
+        "taxRate": { "type": "number" },
+        "invoicePrefix": { "type": "string", "maxLength": 16 },
+        "invoiceTheme": { "type": "string", "enum": ["standard", "thermal"] },
+        "enableGst": { "type": "boolean" },
+        "enableWarehouse": { "type": "boolean" },
+        "enableBranch": { "type": "boolean" },
+        "enableSuppliers": { "type": "boolean" },
+        "enableInvoicePopup": { "type": "boolean" },
+        "enableBillCancellation": { "type": "boolean" },
+        "enableBillRefunds": { "type": "boolean" },
+        "requireBillActionPin": { "type": "boolean" },
+        "billActionPinHash": { "type": "string", "maxLength": 128 },
+        "billActionPinSalt": { "type": "string", "maxLength": 64 },
+        "setupComplete": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "currency", "taxRate", "invoicePrefix", "invoiceTheme", "enableGst", "enableWarehouse", "enableBranch", "enableSuppliers", "enableInvoicePopup", "setupComplete", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Product category within a business workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory item with pricing, stock levels, and SKU/barcode.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 160 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 500 },
+        "purchasePrice": { "type": "number" },
+        "costConfigured": { "type": "boolean" },
+        "sellingPrice": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 24 },
+        "stockQuantity": { "type": "number" },
+        "minStockLevel": { "type": "number" },
+        "trackStock": { "type": "boolean" },
+        "categoryId": { "type": "string", "maxLength": 128 },
+        "warehouseId": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 120000,
+          "pattern": "^$|^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "sku", "purchasePrice", "sellingPrice", "unit", "stockQuantity", "minStockLevel", "createdAt", "updatedAt"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Customer record within a business workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 400 },
+        "taxId": { "type": "string", "maxLength": 80 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "balance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Vendor or supplier record for procurement.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 160 },
+        "contactPerson": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 400 },
+        "taxId": { "type": "string", "maxLength": 80 },
+        "balance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "createdAt", "updatedAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Completed or pending sales invoice with bounded line items.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "maxLength": 48 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "discount": { "type": "number" },
+        "total": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "card", "upi", "bank", "credit"] },
+        "paymentStatus": { "type": "string", "enum": ["paid", "pending", "partial", "partial_refund", "refunded", "cancelled"] },
+        "refundedAmount": { "type": "number" },
+        "refundMethod": { "type": "string", "enum": ["cash", "card", "upi", "bank", "credit", "store_credit"] },
+        "refundReason": { "type": "string", "maxLength": 200 },
+        "cancelReason": { "type": "string", "maxLength": 200 },
+        "restocked": { "type": "boolean" },
+        "actionBy": { "type": "string", "maxLength": 120 },
+        "actionAt": { "type": "string", "format": "date-time" },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "invoiceNumber", "items", "subtotal", "taxAmount", "discount", "total", "paymentMethod", "paymentStatus", "createdAt", "updatedAt"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Supplier purchase order record with bounded line items.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "purchaseNumber": { "type": "string", "maxLength": 48 },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "items": { "type": "array" },
+        "total": { "type": "number" },
+        "status": { "type": "string", "enum": ["ordered", "received", "cancelled"] },
+        "warehouseId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "purchaseNumber", "items", "total", "status", "createdAt", "updatedAt"]
+    },
+    "Warehouse": {
+      "title": "Warehouse",
+      "description": "Storage location or depot.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 160 },
+        "location": { "type": "string", "maxLength": 240 },
+        "manager": { "type": "string", "maxLength": 120 },
+        "capacity": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "location", "status", "createdAt", "updatedAt"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Retail store or office branch.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 400 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "manager": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "address", "status", "createdAt", "updatedAt"]
+    },
+    "Staff": {
+      "title": "Staff",
+      "description": "Employee record for HRM and payroll.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "maxLength": 80 },
+        "salary": { "type": "number" },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "joinedDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "role", "salary", "status", "createdAt", "updatedAt"]
+    },
+    "Payroll": {
+      "title": "Payroll",
+      "description": "Monthly salary payout record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffId": { "type": "string", "maxLength": 128 },
+        "staffName": { "type": "string", "maxLength": 160 },
+        "amount": { "type": "number" },
+        "month": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["paid", "pending"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "staffId", "staffName", "amount", "month", "status", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operating expense ledger entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "maxLength": 80 },
+        "date": { "type": "string", "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "amount", "category", "date", "createdAt", "updatedAt"]
+    },
+    "BugReport": {
+      "title": "Bug Report",
+      "description": "User-submitted support or bug ticket.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "subject", "description", "severity", "userEmail", "status", "createdAt", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "Admin Audit Log",
+      "description": "Immutable append-only record of administrator actions across the platform.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "action": {
+          "type": "string",
+          "enum": [
+            "user_create",
+            "user_update",
+            "user_bulk_update",
+            "user_delete",
+            "ticket_update",
+            "ticket_delete",
+            "config_update",
+            "workspace_update",
+            "workspace_delete"
+          ]
+        },
+        "targetType": { "type": "string", "enum": ["user", "ticket", "config", "workspace"] },
+        "targetId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetLabel": { "type": "string", "maxLength": 200 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "details": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "BillActionLog": {
+      "title": "Bill Action Log",
+      "description": "Immutable append-only audit log of bill cancellations and refunds within a workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "saleId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "maxLength": 48 },
+        "actionType": { "type": "string", "enum": ["cancel", "refund", "partial_refund"] },
+        "previousStatus": { "type": "string", "enum": ["paid", "pending", "partial", "partial_refund", "refunded", "cancelled"] },
+        "nextStatus": { "type": "string", "enum": ["paid", "pending", "partial", "partial_refund", "refunded", "cancelled"] },
+        "amount": { "type": "number" },
+        "refundMethod": { "type": "string", "enum": ["cash", "card", "upi", "bank", "credit", "store_credit"] },
+        "reason": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "restocked": { "type": "boolean" },
+        "authorizedBy": { "type": "string", "maxLength": 120 },
+        "authorizedRole": { "type": "string", "enum": ["owner", "manager", "staff"] },
+        "pinVerified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "saleId", "invoiceNumber", "actionType", "previousStatus", "nextStatus", "amount", "restocked", "authorizedBy", "authorizedRole", "pinVerified", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Server-managed list of administrator UIDs."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Global platform settings and announcements."
+    },
+    "/userProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles."
+    },
+    "/workspaces/{workspaceId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSettings" },
+      "description": "Workspace business configuration."
+    },
+    "/workspaces/{workspaceId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Product categories scoped to a workspace."
+    },
+    "/workspaces/{workspaceId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Inventory catalog scoped to a workspace."
+    },
+    "/workspaces/{workspaceId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "Customer directory scoped to a workspace."
+    },
+    "/workspaces/{workspaceId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Supplier directory scoped to a workspace."
+    },
+    "/workspaces/{workspaceId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Sales invoices scoped to a workspace."
+    },
+    "/workspaces/{workspaceId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Purchase orders scoped to a workspace."
+    },
+    "/workspaces/{workspaceId}/warehouses/{warehouseId}": {
+      "schema": { "$ref": "#/entities/Warehouse" },
+      "description": "Warehouses scoped to a workspace."
+    },
+    "/workspaces/{workspaceId}/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Retail branches scoped to a workspace."
+    },
+    "/workspaces/{workspaceId}/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/Staff" },
+      "description": "Staff records scoped to a workspace."
+    },
+    "/workspaces/{workspaceId}/payroll/{payrollId}": {
+      "schema": { "$ref": "#/entities/Payroll" },
+      "description": "Payroll records scoped to a workspace."
+    },
+    "/workspaces/{workspaceId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Expense entries scoped to a workspace."
+    },
+    "/workspaces/{workspaceId}/billActionLogs/{logId}": {
+      "schema": { "$ref": "#/entities/BillActionLog" },
+      "description": "Immutable append-only audit log of bill cancellations and refunds."
+    },
+    "/bugReports/{reportId}": {
+      "schema": { "$ref": "#/entities/BugReport" },
+      "description": "User bug reports and support tickets."
+    },
+    "/adminAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable append-only audit log of verified administrator actions."
+    }
+  }
+}

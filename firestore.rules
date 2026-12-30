@@ -1,0 +1,777 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'ashwindevv26@gmail.com';
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isSignedIn() && request.auth.uid == workspaceId;
+    }
+
+    function isVerifiedWorkspaceOwner(workspaceId) {
+      return isVerified() && request.auth.uid == workspaceId;
+    }
+
+    function isNotSuspendedWorkspace(workspaceId) {
+      return !exists(/databases/$(database)/documents/userProfiles/$(workspaceId))
+        || get(/databases/$(database)/documents/userProfiles/$(workspaceId)).data.isSuspended != true;
+    }
+
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isReqString(data, field, minLen, maxLen) {
+      return (field in data) && data[field] is string && data[field].size() >= minLen && data[field].size() <= maxLen;
+    }
+
+    function isReqNumber(data, field) {
+      return (field in data) && data[field] is number && data[field] >= 0;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidAppConfig(data) {
+      return data.keys().hasAll(['announcement', 'maintenanceMode', 'updatedAt'])
+        && data.keys().hasOnly([
+          'announcement', 'maintenanceMode', 'updatedAt'
+        ])
+        && isReqString(data, 'announcement', 0, 500)
+        && data.maintenanceMode is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['ownerId', 'email', 'displayName', 'role', 'isSuspended', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'email', 'displayName', 'businessName', 'phone', 'address',
+          'currency', 'totalRevenue', 'totalExpenses', 'totalProfit',
+          'role', 'isSuspended', 'createdAt', 'updatedAt', 'lastLoginAt'
+        ])
+        && isValidId(data.ownerId)
+        && isReqString(data, 'email', 3, 200)
+        && isReqString(data, 'displayName', 1, 120)
+        && isOptString(data, 'businessName', 160)
+        && isOptString(data, 'phone', 40)
+        && isOptString(data, 'address', 400)
+        && isOptString(data, 'currency', 8)
+        && (!('totalRevenue' in data) || (data.totalRevenue is number && data.totalRevenue >= 0))
+        && (!('totalExpenses' in data) || (data.totalExpenses is number && data.totalExpenses >= 0))
+        && (!('totalProfit' in data) || data.totalProfit is number)
+        && data.role in ['user', 'admin']
+        && data.isSuspended is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time
+        && (!('lastLoginAt' in data) || data.lastLoginAt is timestamp);
+    }
+
+    function isValidWorkspaceSettings(data, workspaceId) {
+      return data.keys().hasAll([
+          'ownerId', 'businessName', 'currency', 'taxRate', 'invoicePrefix',
+          'invoiceTheme', 'enableGst', 'enableWarehouse', 'enableBranch',
+          'enableSuppliers', 'enableInvoicePopup', 'setupComplete', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessName', 'businessEmail', 'businessPhone', 'businessAddress',
+          'businessTaxId', 'businessType', 'userName', 'userPhone', 'currency',
+          'taxRate', 'invoicePrefix', 'invoiceTheme', 'enableGst', 'enableWarehouse',
+          'enableBranch', 'enableSuppliers', 'enableInvoicePopup',
+          'enableBillCancellation', 'enableBillRefunds', 'requireBillActionPin',
+          'billActionPinHash', 'billActionPinSalt',
+          'setupComplete', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == workspaceId
+        && isReqString(data, 'businessName', 1, 160)
+        && isOptString(data, 'businessEmail', 200)
+        && isOptString(data, 'businessPhone', 40)
+        && isOptString(data, 'businessAddress', 400)
+        && isOptString(data, 'businessTaxId', 80)
+        && isOptString(data, 'businessType', 80)
+        && isOptString(data, 'userName', 120)
+        && isOptString(data, 'userPhone', 40)
+        && isReqString(data, 'currency', 1, 8)
+        && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100
+        && isReqString(data, 'invoicePrefix', 1, 16)
+        && data.invoiceTheme in ['standard', 'thermal']
+        && data.enableGst is bool
+        && data.enableWarehouse is bool
+        && data.enableBranch is bool
+        && data.enableSuppliers is bool
+        && data.enableInvoicePopup is bool
+        && (!('enableBillCancellation' in data) || data.enableBillCancellation is bool)
+        && (!('enableBillRefunds' in data) || data.enableBillRefunds is bool)
+        && (!('requireBillActionPin' in data) || data.requireBillActionPin is bool)
+        && isOptString(data, 'billActionPinHash', 128)
+        && isOptString(data, 'billActionPinSalt', 64)
+        && data.setupComplete is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCategory(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'description', 'createdAt', 'updatedAt'])
+        && data.ownerId == workspaceId
+        && isReqString(data, 'name', 1, 80)
+        && isOptString(data, 'description', 240)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isOptProductImage(data) {
+      return !('imageUrl' in data) || (
+        data.imageUrl is string &&
+        data.imageUrl.size() <= 120000 &&
+        (
+          data.imageUrl == '' ||
+          data.imageUrl.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$')
+        )
+      );
+    }
+
+    function isValidProduct(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'name', 'sku', 'purchasePrice', 'sellingPrice', 'unit', 'stockQuantity', 'minStockLevel', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'sku', 'barcode', 'description', 'purchasePrice', 'costConfigured', 'sellingPrice',
+          'unit', 'stockQuantity', 'minStockLevel', 'trackStock', 'categoryId', 'warehouseId', 'branchId',
+          'imageUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == workspaceId
+        && isReqString(data, 'name', 1, 160)
+        && isReqString(data, 'sku', 1, 64)
+        && isOptString(data, 'barcode', 64)
+        && isOptString(data, 'description', 500)
+        && isReqNumber(data, 'purchasePrice')
+        && (!('costConfigured' in data) || data.costConfigured is bool)
+        && isReqNumber(data, 'sellingPrice')
+        && isReqString(data, 'unit', 1, 24)
+        && data.stockQuantity is number && data.stockQuantity >= 0 && data.stockQuantity <= 10000000
+        && isReqNumber(data, 'minStockLevel')
+        && (!('trackStock' in data) || data.trackStock is bool)
+        && isOptString(data, 'categoryId', 128)
+        && isOptString(data, 'warehouseId', 128)
+        && isOptString(data, 'branchId', 128)
+        && isOptProductImage(data)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidClient(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'email', 'phone', 'address', 'taxId', 'branchId', 'balance', 'createdAt', 'updatedAt'])
+        && data.ownerId == workspaceId
+        && isReqString(data, 'name', 1, 160)
+        && isOptString(data, 'email', 200)
+        && isOptString(data, 'phone', 40)
+        && isOptString(data, 'address', 400)
+        && isOptString(data, 'taxId', 80)
+        && isOptString(data, 'branchId', 128)
+        && (!('balance' in data) || data.balance is number)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSupplier(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'contactPerson', 'email', 'phone', 'address', 'taxId', 'balance', 'createdAt', 'updatedAt'])
+        && data.ownerId == workspaceId
+        && isReqString(data, 'name', 1, 160)
+        && isOptString(data, 'contactPerson', 120)
+        && isOptString(data, 'email', 200)
+        && isOptString(data, 'phone', 40)
+        && isOptString(data, 'address', 400)
+        && isOptString(data, 'taxId', 80)
+        && (!('balance' in data) || data.balance is number)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSale(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'invoiceNumber', 'items', 'subtotal', 'taxAmount', 'discount', 'total', 'paymentMethod', 'paymentStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'invoiceNumber', 'clientId', 'clientName', 'items', 'subtotal', 'taxAmount', 'discount', 'total',
+          'paymentMethod', 'paymentStatus', 'refundedAmount', 'refundMethod', 'refundReason', 'cancelReason',
+          'restocked', 'actionBy', 'actionAt', 'branchId', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == workspaceId
+        && isReqString(data, 'invoiceNumber', 1, 48)
+        && isOptString(data, 'clientId', 128)
+        && isOptString(data, 'clientName', 160)
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && isReqNumber(data, 'subtotal')
+        && isReqNumber(data, 'taxAmount')
+        && isReqNumber(data, 'discount')
+        && isReqNumber(data, 'total')
+        && data.paymentMethod in ['cash', 'card', 'upi', 'bank', 'credit']
+        && data.paymentStatus in ['paid', 'pending', 'partial', 'partial_refund', 'refunded', 'cancelled']
+        && (!('refundedAmount' in data) || (data.refundedAmount is number && data.refundedAmount >= 0 && data.refundedAmount <= data.total))
+        && (!('refundMethod' in data) || data.refundMethod in ['cash', 'card', 'upi', 'bank', 'credit', 'store_credit'])
+        && isOptString(data, 'refundReason', 200)
+        && isOptString(data, 'cancelReason', 200)
+        && (!('restocked' in data) || data.restocked is bool)
+        && isOptString(data, 'actionBy', 120)
+        && (!('actionAt' in data) || data.actionAt is timestamp)
+        && isOptString(data, 'branchId', 128)
+        && isOptString(data, 'notes', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidBillActionLog(data, workspaceId) {
+      return data.keys().hasAll([
+          'ownerId', 'saleId', 'invoiceNumber', 'actionType', 'previousStatus', 'nextStatus',
+          'amount', 'restocked', 'authorizedBy', 'authorizedRole', 'pinVerified', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'saleId', 'invoiceNumber', 'actionType', 'previousStatus', 'nextStatus',
+          'amount', 'refundMethod', 'reason', 'notes', 'restocked', 'authorizedBy', 'authorizedRole', 'pinVerified', 'createdAt'
+        ])
+        && data.ownerId == workspaceId
+        && isValidId(data.saleId)
+        && isReqString(data, 'invoiceNumber', 1, 48)
+        && data.actionType in ['cancel', 'refund', 'partial_refund']
+        && data.previousStatus in ['paid', 'pending', 'partial', 'partial_refund', 'refunded', 'cancelled']
+        && data.nextStatus in ['paid', 'pending', 'partial', 'partial_refund', 'refunded', 'cancelled']
+        && isReqNumber(data, 'amount')
+        && (!('refundMethod' in data) || data.refundMethod in ['cash', 'card', 'upi', 'bank', 'credit', 'store_credit'])
+        && isOptString(data, 'reason', 200)
+        && isOptString(data, 'notes', 500)
+        && data.restocked is bool
+        && isReqString(data, 'authorizedBy', 1, 120)
+        && data.authorizedRole in ['owner', 'manager', 'staff']
+        && data.pinVerified is bool
+        && data.createdAt == request.time;
+    }
+
+    function isValidPurchase(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'purchaseNumber', 'items', 'total', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'purchaseNumber', 'supplierId', 'supplierName', 'items', 'total', 'status', 'warehouseId', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId == workspaceId
+        && isReqString(data, 'purchaseNumber', 1, 48)
+        && isOptString(data, 'supplierId', 128)
+        && isOptString(data, 'supplierName', 160)
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && isReqNumber(data, 'total')
+        && data.status in ['ordered', 'received', 'cancelled']
+        && isOptString(data, 'warehouseId', 128)
+        && isOptString(data, 'notes', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidWarehouse(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'name', 'location', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'location', 'manager', 'capacity', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId == workspaceId
+        && isReqString(data, 'name', 1, 160)
+        && isReqString(data, 'location', 1, 240)
+        && isOptString(data, 'manager', 120)
+        && isOptString(data, 'capacity', 80)
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidBranch(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'name', 'address', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'address', 'phone', 'manager', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId == workspaceId
+        && isReqString(data, 'name', 1, 160)
+        && isReqString(data, 'address', 1, 400)
+        && isOptString(data, 'phone', 40)
+        && isOptString(data, 'manager', 120)
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidStaff(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'name', 'role', 'salary', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'email', 'phone', 'role', 'salary', 'branchId', 'joinedDate', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId == workspaceId
+        && isReqString(data, 'name', 1, 160)
+        && isOptString(data, 'email', 200)
+        && isOptString(data, 'phone', 40)
+        && isReqString(data, 'role', 1, 80)
+        && isReqNumber(data, 'salary')
+        && isOptString(data, 'branchId', 128)
+        && isOptString(data, 'joinedDate', 32)
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPayroll(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'staffId', 'staffName', 'amount', 'month', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'staffId', 'staffName', 'amount', 'month', 'status', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId == workspaceId
+        && isReqString(data, 'staffId', 1, 128)
+        && isReqString(data, 'staffName', 1, 160)
+        && isReqNumber(data, 'amount')
+        && isReqString(data, 'month', 1, 24)
+        && data.status in ['paid', 'pending']
+        && isOptString(data, 'notes', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidExpense(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'title', 'amount', 'category', 'date', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'amount', 'category', 'date', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId == workspaceId
+        && isReqString(data, 'title', 1, 160)
+        && isReqNumber(data, 'amount')
+        && isReqString(data, 'category', 1, 80)
+        && isReqString(data, 'date', 1, 32)
+        && isOptString(data, 'notes', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidBugReport(data) {
+      return data.keys().hasAll(['ownerId', 'subject', 'description', 'severity', 'userEmail', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'subject', 'description', 'severity', 'userEmail', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isReqString(data, 'subject', 1, 160)
+        && isReqString(data, 'description', 1, 2000)
+        && data.severity in ['low', 'medium', 'high']
+        && isReqString(data, 'userEmail', 3, 200)
+        && data.status in ['open', 'in_progress', 'resolved']
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAdminAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'targetLabel', 'summary', 'details', 'createdAt'])
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && isReqString(data, 'actorEmail', 3, 200)
+        && data.action in [
+          'user_create',
+          'user_update',
+          'user_bulk_update',
+          'user_delete',
+          'ticket_update',
+          'ticket_delete',
+          'config_update',
+          'workspace_update',
+          'workspace_delete'
+        ]
+        && data.targetType in ['user', 'ticket', 'config', 'workspace']
+        && isValidId(data.targetId)
+        && isOptString(data, 'targetLabel', 200)
+        && isReqString(data, 'summary', 1, 400)
+        && isOptString(data, 'details', 600)
+        && data.createdAt == request.time;
+    }
+
+    // --- Collection Rules ---
+
+    // Protected admin markers: server-managed only
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isVerified() && (request.auth.uid == adminId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // Global config (announcements and maintenance mode)
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidId(configId) && isAdmin() && isValidAppConfig(incoming());
+      allow update: if isValidId(configId) && isAdmin() && isValidAppConfig(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          // aiMonthlyLimit kept here solely so deleteField() can strip the legacy field from existing docs
+          'announcement', 'maintenanceMode', 'aiMonthlyLimit', 'updatedAt'
+        ]);
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // User profiles (PII restricted to owner/admin)
+    match /userProfiles/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidUserProfile(incoming())
+        && (
+          (request.auth.uid == userId
+            && incoming().ownerId == request.auth.uid
+            && incoming().role == 'user'
+            && incoming().isSuspended == false
+            && incoming().createdAt == request.time) ||
+          (isAdmin()
+            && incoming().createdAt == request.time
+            && (incoming().role == 'user' || incoming().email.lower() == 'ashwindevv26@gmail.com'))
+        );
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidUserProfile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (request.auth.uid == userId
+            && existing().isSuspended != true
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'businessName', 'phone', 'address', 'currency',
+              'totalRevenue', 'totalExpenses', 'totalProfit', 'lastLoginAt', 'updatedAt',
+              // Legacy fields kept solely so deleteField() can strip them from existing docs
+              'aiAccessEnabled', 'aiMonthlyLimit', 'aiApprovedAt', 'aiUpdatedBy', 'aiPlanPrice',
+              'plan', 'plusOfferEligible', 'plusOfferClaimed', 'plusOfferClaimedAt', 'plusOfferDismissed'
+            ])) ||
+          (isAdmin()
+            && (incoming().role == 'user' || incoming().email.lower() == 'ashwindevv26@gmail.com')
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'businessName', 'phone', 'address',
+              'role', 'isSuspended', 'lastLoginAt', 'updatedAt',
+              // Legacy fields kept solely so deleteField() can strip them from existing docs
+              'aiAccessEnabled', 'aiMonthlyLimit', 'aiPlanPrice', 'aiApprovedAt', 'aiUpdatedBy',
+              'plan', 'plusOfferEligible', 'plusOfferClaimed', 'plusOfferClaimedAt', 'plusOfferDismissed'
+            ]))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Bug reports & support tickets
+    match /bugReports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(reportId)
+        && isVerified()
+        && isValidBugReport(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(reportId)
+        && isAdmin()
+        && isValidBugReport(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'severity', 'updatedAt']);
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // Immutable admin audit log (verified admins only, append-only)
+    match /adminAuditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && isValidAdminAuditLog(incoming());
+      allow update, delete: if false;
+    }
+
+    // --- Tenant-Isolated Workspace Subcollections ---
+    match /workspaces/{workspaceId} {
+
+      match /settings/{settingId} {
+        allow get: if isValidId(workspaceId) && isValidId(settingId) && (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isValidId(workspaceId) && (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow create: if isValidId(workspaceId) && isValidId(settingId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidWorkspaceSettings(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && isNotSuspendedWorkspace(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(settingId)
+          && isValidWorkspaceSettings(incoming(), workspaceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && (
+            (isVerifiedWorkspaceOwner(workspaceId)
+              && isNotSuspendedWorkspace(workspaceId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'businessName', 'businessEmail', 'businessPhone', 'businessAddress',
+                'businessTaxId', 'businessType', 'userName', 'userPhone', 'currency',
+                'taxRate', 'invoicePrefix', 'invoiceTheme', 'enableGst', 'enableWarehouse',
+                'enableBranch', 'enableSuppliers', 'enableInvoicePopup',
+                'enableBillCancellation', 'enableBillRefunds', 'requireBillActionPin',
+                'billActionPinHash', 'billActionPinSalt',
+                'setupComplete', 'updatedAt'
+              ])) ||
+            (isAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'businessName', 'businessType', 'userName', 'businessPhone', 'businessAddress', 'updatedAt'
+              ]))
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(settingId) && ((isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId)) || isAdmin());
+      }
+
+      match /categories/{categoryId} {
+        allow get: if isValidId(workspaceId) && isValidId(categoryId) && isWorkspaceOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(categoryId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidCategory(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && isNotSuspendedWorkspace(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(categoryId)
+          && isValidCategory(incoming(), workspaceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(categoryId) && isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId);
+      }
+
+      match /products/{productId} {
+        allow get: if isValidId(workspaceId) && isValidId(productId) && isWorkspaceOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(productId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidProduct(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && isNotSuspendedWorkspace(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(productId)
+          && isValidProduct(incoming(), workspaceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['stockQuantity', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'sku', 'barcode', 'description', 'purchasePrice', 'costConfigured', 'sellingPrice',
+              'unit', 'stockQuantity', 'minStockLevel', 'trackStock', 'categoryId', 'warehouseId', 'branchId', 'imageUrl', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(productId) && isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId);
+      }
+
+      match /clients/{clientId} {
+        allow get: if isValidId(workspaceId) && isValidId(clientId) && isWorkspaceOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(clientId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidClient(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && isNotSuspendedWorkspace(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(clientId)
+          && isValidClient(incoming(), workspaceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'address', 'taxId', 'branchId', 'balance', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(clientId) && isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId);
+      }
+
+      match /suppliers/{supplierId} {
+        allow get: if isValidId(workspaceId) && isValidId(supplierId) && isWorkspaceOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(supplierId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidSupplier(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && isNotSuspendedWorkspace(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(supplierId)
+          && isValidSupplier(incoming(), workspaceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'contactPerson', 'email', 'phone', 'address', 'taxId', 'balance', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(supplierId) && isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId);
+      }
+
+      match /sales/{saleId} {
+        allow get: if isValidId(workspaceId) && isValidId(saleId) && isWorkspaceOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(saleId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidSale(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && isNotSuspendedWorkspace(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(saleId)
+          && isValidSale(incoming(), workspaceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && existing().paymentStatus != 'cancelled'
+          && existing().paymentStatus != 'refunded'
+          && (
+            (existing().paymentStatus != 'partial_refund'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'clientId', 'clientName', 'items', 'subtotal', 'taxAmount', 'discount',
+                'total', 'paymentMethod', 'paymentStatus', 'branchId', 'notes', 'updatedAt'
+              ])
+              && !(incoming().paymentStatus in ['cancelled', 'refunded', 'partial_refund'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly([
+              'paymentStatus', 'refundedAmount', 'refundMethod', 'refundReason',
+              'cancelReason', 'restocked', 'actionBy', 'actionAt', 'notes', 'updatedAt'
+            ])
+            && incoming().paymentStatus in ['cancelled', 'refunded', 'partial_refund']
+            && incoming().actionAt == request.time
+            && (
+              (incoming().paymentStatus == 'cancelled'
+                && existing().paymentStatus != 'partial_refund'
+                && (!('refundedAmount' in incoming()) || incoming().refundedAmount == 0)) ||
+              (incoming().paymentStatus == 'refunded'
+                && ('refundedAmount' in incoming())
+                && incoming().refundedAmount >= existing().total - 0.001
+                && incoming().refundedAmount <= existing().total) ||
+              (incoming().paymentStatus == 'partial_refund'
+                && ('refundedAmount' in incoming())
+                && incoming().refundedAmount > 0
+                && incoming().refundedAmount < existing().total
+                && (!('refundedAmount' in existing()) || incoming().refundedAmount > existing().refundedAmount))
+            ))
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(saleId) && isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId);
+      }
+
+      match /billActionLogs/{logId} {
+        allow get: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(logId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidBillActionLog(incoming(), workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/sales/$(incoming().saleId))
+          && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/sales/$(incoming().saleId)).data.paymentStatus == incoming().nextStatus;
+        allow update, delete: if false;
+      }
+
+      match /purchases/{purchaseId} {
+        allow get: if isValidId(workspaceId) && isValidId(purchaseId) && isWorkspaceOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(purchaseId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidPurchase(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && isNotSuspendedWorkspace(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(purchaseId)
+          && isValidPurchase(incoming(), workspaceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && existing().status != 'cancelled'
+          && (existing().status != 'received' || incoming().status == 'received')
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'supplierId', 'supplierName', 'items', 'total', 'status', 'warehouseId', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(workspaceId) && isValidId(purchaseId) && isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId);
+      }
+
+      match /warehouses/{warehouseId} {
+        allow get: if isValidId(workspaceId) && isValidId(warehouseId) && isWorkspaceOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(warehouseId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidWarehouse(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && isNotSuspendedWorkspace(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(warehouseId)
+          && isValidWarehouse(incoming(), workspaceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'location', 'manager', 'capacity', 'status', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(warehouseId) && isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId);
+      }
+
+      match /branches/{branchId} {
+        allow get: if isValidId(workspaceId) && isValidId(branchId) && isWorkspaceOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(branchId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidBranch(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && isNotSuspendedWorkspace(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(branchId)
+          && isValidBranch(incoming(), workspaceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'phone', 'manager', 'status', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(branchId) && isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId);
+      }
+
+      match /staff/{staffId} {
+        allow get: if isValidId(workspaceId) && isValidId(staffId) && isWorkspaceOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(staffId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidStaff(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && isNotSuspendedWorkspace(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(staffId)
+          && isValidStaff(incoming(), workspaceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'role', 'salary', 'branchId', 'joinedDate', 'status', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(staffId) && isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId);
+      }
+
+      match /payroll/{payrollId} {
+        allow get: if isValidId(workspaceId) && isValidId(payrollId) && isWorkspaceOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(payrollId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidPayroll(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && isNotSuspendedWorkspace(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(payrollId)
+          && isValidPayroll(incoming(), workspaceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['staffId', 'staffName', 'amount', 'month', 'status', 'notes', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(payrollId) && isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId);
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isValidId(workspaceId) && isValidId(expenseId) && isWorkspaceOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(expenseId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isValidExpense(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && isNotSuspendedWorkspace(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(expenseId)
+          && isValidExpense(incoming(), workspaceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'category', 'date', 'notes', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(expenseId) && isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId);
+      }
+    }
+  }
+}
