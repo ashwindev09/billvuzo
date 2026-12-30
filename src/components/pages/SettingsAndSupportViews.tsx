@@ -39,6 +39,12 @@ export function SettingsView({
     }
   }, [settings]);
 
+  // Live theme preview while editing Business Type / Cafe Theme Color
+  useEffect(() => {
+    if (!form.businessType) return;
+    applyBrandTheme(isCafeThemeActive(form.businessType, form.useBlueTheme));
+  }, [form.businessType, form.useBlueTheme]);
+
   // Revert unsaved live theme preview cleanly when leaving Settings
   useEffect(() => {
     return () => {
@@ -121,7 +127,6 @@ export function SettingsView({
                   const nextType = e.target.value;
                   setForm((p) => {
                     const nextUseBlue = isCafeBusinessType(nextType) ? Boolean(p.useBlueTheme) : false;
-                    applyBrandTheme(isCafeThemeActive(nextType, nextUseBlue));
                     return {
                       ...p,
                       businessType: nextType,
@@ -205,10 +210,7 @@ export function SettingsView({
                 <button
                   type="button"
                   aria-pressed={!form.useBlueTheme}
-                  onClick={() => {
-                    setForm((p) => ({ ...p, useBlueTheme: false }));
-                    applyBrandTheme(true);
-                  }}
+                  onClick={() => setForm((p) => ({ ...p, useBlueTheme: false }))}
                   className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-xs font-semibold transition-all ${
                     !form.useBlueTheme
                       ? 'bg-red-600 text-white shadow-sm'
@@ -221,10 +223,7 @@ export function SettingsView({
                 <button
                   type="button"
                   aria-pressed={Boolean(form.useBlueTheme)}
-                  onClick={() => {
-                    setForm((p) => ({ ...p, useBlueTheme: true }));
-                    applyBrandTheme(false);
-                  }}
+                  onClick={() => setForm((p) => ({ ...p, useBlueTheme: true }))}
                   className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-xs font-semibold transition-all ${
                     form.useBlueTheme
                       ? 'bg-blue-600 text-white shadow-sm'

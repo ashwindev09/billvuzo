@@ -132,6 +132,7 @@ export function SetupWizard({
         invoiceTheme: isCafeBusinessType(businessType)
           ? 'thermal'
           : settings?.invoiceTheme || getDefaultInvoiceTheme(businessType),
+        useBlueTheme: isCafeBusinessType(businessType) ? Boolean(settings?.useBlueTheme) : false,
         setupComplete: true,
       });
       showToast('Workspace configured and synced live!', 'success');
