@@ -83,25 +83,6 @@ Selecting **Cafe** or **Cafe / Restaurant** during setup automatically switches 
 
 Billvuz was **planned using ChatGPT**, then **built and verified in Google AI Studio** (using **Helium**, **Hydrogen**, and **Gemini 3.5**) as a full-stack real-time billing & POS web application combining a **React + Tailwind** frontend, an **Express** backend, and **Firebase** for authentication and live cloud storage.
 
-```text
-┌───────────────────────────────────────────────────────────────────┐
-│                   Browser App (React 19 + Vite)                   │
-│   POS · Invoices · Inventory · Reports · Admin Portal · PWA       │
-└──────────────┬─────────────────────────────────────┬──────────────┘
-               │                                     │
-               ▼                                     ▼
-┌──────────────────────────────┐     ┌──────────────────────────────┐
-│  Firebase Auth & Firestore   │     │   Express Backend (server.ts)│
-│  · Tenant-isolated rules     │     │   · Helmet, CORS, rate limit │
-│  · Live sync & offline cache │     │   · Google Sheets OAuth 2.0  │
-│  · Atomic transactions       │     │   · Dynamic SEO endpoints    │
-└──────────────────────────────┘     └──────────────────────────────┘
-```
-
-### Short PRD Prompt
-
-> Planned with **ChatGPT** and built with **Google AI Studio** (**Helium**, **Hydrogen**, **Gemini 3.5**), create **Billvuz**, a 100% free-forever billing, POS, GST invoicing, and inventory web app built so small businesses, shops, and cafes can manage sales without monthly subscriptions or invoice limits. Use React 19, TypeScript, Tailwind CSS v4, Vite (PWA), Express, and Firebase (Auth & Firestore). Include a setup wizard, Cafe crimson-red mode (80mm thermal default), barcode scanning, A4 PDF & 80mm thermal receipts (Malayalam supported), refunds/cancellations with restocking, customers, suppliers, purchases, warehouses, branches, staff, payroll, expenses, GST reports with CSV/Google Sheets export, an Admin Portal with profit rollups and audit logs, SEO pages (`robots.txt`, `sitemap.xml`, `llms.txt`), hardened Firestore rules, secure env-only OAuth, and automated tests.
-
 ---
 
 ## 🧰 Tools & Tech Stack

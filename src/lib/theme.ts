@@ -106,4 +106,17 @@ export function applyBrandTheme(isCafe: boolean): void {
   } else {
     root.removeAttribute('data-theme');
   }
+
+  const favicon = document.getElementById('app-favicon') as HTMLLinkElement | null;
+  if (favicon) {
+    const nextHref = isCafe ? '/icon-cafe.svg?v=2' : '/icon.svg?v=2';
+    if (favicon.getAttribute('href') !== nextHref) {
+      favicon.setAttribute('href', nextHref);
+    }
+  }
+
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', isCafe ? '#DC2626' : '#2563EB');
+  }
 }
