@@ -220,7 +220,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'invoiceNumber', 'clientId', 'clientName', 'items', 'subtotal', 'taxAmount', 'discount', 'total',
           'paymentMethod', 'paymentStatus', 'refundedAmount', 'refundMethod', 'refundReason', 'cancelReason',
-          'restocked', 'actionBy', 'actionAt', 'branchId', 'notes', 'createdAt', 'updatedAt'
+          'restocked', 'returnedQty', 'actionBy', 'actionAt', 'branchId', 'notes', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == workspaceId
         && isReqString(data, 'invoiceNumber', 1, 48)
@@ -238,6 +238,7 @@ service cloud.firestore {
         && isOptString(data, 'refundReason', 200)
         && isOptString(data, 'cancelReason', 200)
         && (!('restocked' in data) || data.restocked is bool)
+        && (!('returnedQty' in data) || (data.returnedQty is map && data.returnedQty.size() <= 50))
         && isOptString(data, 'actionBy', 120)
         && (!('actionAt' in data) || data.actionAt is timestamp)
         && isOptString(data, 'branchId', 128)
@@ -628,7 +629,7 @@ service cloud.firestore {
               && !(incoming().paymentStatus in ['cancelled', 'refunded', 'partial_refund'])) ||
             (incoming().diff(existing()).affectedKeys().hasOnly([
               'paymentStatus', 'refundedAmount', 'refundMethod', 'refundReason',
-              'cancelReason', 'restocked', 'actionBy', 'actionAt', 'notes', 'updatedAt'
+              'cancelReason', 'restocked', 'returnedQty', 'actionBy', 'actionAt', 'notes', 'updatedAt'
             ])
             && incoming().paymentStatus in ['cancelled', 'refunded', 'partial_refund']
             && incoming().actionAt == request.time
@@ -647,7 +648,10 @@ service cloud.firestore {
                 && (!('refundedAmount' in existing()) || incoming().refundedAmount > existing().refundedAmount))
             ))
           );
-        allow delete: if isValidId(workspaceId) && isValidId(saleId) && isVerifiedWorkspaceOwner(workspaceId) && isNotSuspendedWorkspace(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(saleId)
+          && isVerifiedWorkspaceOwner(workspaceId)
+          && isNotSuspendedWorkspace(workspaceId)
+          && existing().paymentStatus == 'cancelled';
       }
 
       match /billActionLogs/{logId} {

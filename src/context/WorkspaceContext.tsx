@@ -23,7 +23,13 @@ import {
   testConnection,
 } from '../lib/firebase';
 import { generateDocumentNumber, roundCurrency } from '../lib/billing';
-import { areProfitCollectionsReady, computeProfitRollup, formatLocalDateKey, formatLocalMonthKey } from '../lib/auditHelpers';
+import {
+  areProfitCollectionsReady,
+  computeProfitRollup,
+  computeWeightedPurchaseCost,
+  formatLocalDateKey,
+  formatLocalMonthKey,
+} from '../lib/auditHelpers';
 import { parseFirestoreDate } from '../utils/date';
 import { useAuth } from './AuthContext';
 import {
@@ -56,8 +62,10 @@ import {
 } from '../types';
 import {
   ALLOWED_REFUND_METHODS,
+  buildRestockWantedMap,
   canCancelSale,
   canRefundSale,
+  getBilledQtyByProduct,
   getRefundableAmount,
   getRefundedAmount,
   isFinalizedSaleStatus,
@@ -157,6 +165,7 @@ interface WorkspaceContextValue {
     reason?: string;
     notes?: string;
     restockItems?: boolean;
+    restockLines?: { productId: string; quantity: number }[];
     authorizedBy?: string;
     authorizedRole?: BillActionRole;
   }) => Promise<{ nextStatus: PaymentStatus; refundedAmount: number; restocked: boolean }>;
@@ -1150,6 +1159,7 @@ export function WorkspaceProvider({
     reason?: string;
     notes?: string;
     restockItems?: boolean;
+    restockLines?: { productId: string; quantity: number }[];
     authorizedBy?: string;
     authorizedRole?: BillActionRole;
   }): Promise<{ nextStatus: PaymentStatus; refundedAmount: number; restocked: boolean }> => {
@@ -1240,23 +1250,19 @@ export function WorkspaceProvider({
               : 'cash';
         }
 
-        const alreadyRestocked = liveSale.restocked === true;
-        const shouldRestock = Boolean(shouldAttemptRestock && !alreadyRestocked);
+        const returned: Record<string, number> = { ...(liveSale.returnedQty ?? {}) };
+        const billedByProduct = getBilledQtyByProduct(liveSale.items);
+        const wanted = buildRestockWantedMap({
+          items: liveSale.items,
+          returnedQty: returned,
+          actionType: payload.actionType,
+          restockLines: payload.restockLines,
+          maxQty: LIMITS.maxStock,
+        });
         const productUpdates: { ref: ReturnType<typeof doc>; nextStock: number }[] = [];
 
-        if (shouldRestock && Array.isArray(liveSale.items)) {
-          const qtyByProduct = new Map<string, number>();
-          for (const item of liveSale.items) {
-            if (!item.productId) continue;
-            const qty = nonNegNum(item.quantity, LIMITS.maxStock);
-            if (qty <= 0) continue;
-            qtyByProduct.set(
-              item.productId,
-              Math.round(((qtyByProduct.get(item.productId) || 0) + qty) * 1000) / 1000
-            );
-          }
-
-          for (const [productId, qty] of qtyByProduct.entries()) {
+        if (shouldAttemptRestock) {
+          for (const [productId, qty] of wanted.entries()) {
             const prodRef = doc(db, `workspaces/${ownerId}/products`, productId);
             const prodSnap = await tx.get(prodRef);
             if (!prodSnap.exists()) continue;
@@ -1266,13 +1272,17 @@ export function WorkspaceProvider({
               ref: prodRef,
               nextStock: Math.min(LIMITS.maxStock, Math.round((currentStock + qty) * 1000) / 1000),
             });
+            returned[productId] = Math.round(((returned[productId] ?? 0) + qty) * 1000) / 1000;
           }
         }
 
-        const didRestock = alreadyRestocked || productUpdates.length > 0;
+        const fullyReturned =
+          billedByProduct.size === 0 ||
+          [...billedByProduct.entries()].every(([pid, billed]) => (returned[pid] ?? 0) >= billed - 0.0005);
         const salePatch: Record<string, unknown> = {
           paymentStatus: nextStatus,
-          restocked: didRestock,
+          returnedQty: returned,
+          restocked: fullyReturned,
           actionBy: cleanAuthorizedBy,
           actionAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1339,9 +1349,16 @@ export function WorkspaceProvider({
   const deleteSale = useCallback(async (id: string) => {
     const ownerId = requireUid();
     if (!isValidDocId(id)) throw new Error('Invalid invoice identifier.');
+    const ref = doc(db, `workspaces/${ownerId}/sales`, id);
     try {
-      await deleteDoc(doc(db, `workspaces/${ownerId}/sales`, id));
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return;
+      if ((snap.data() as Sale).paymentStatus !== 'cancelled') {
+        throw new Error('Only cancelled invoices can be deleted. Cancel this invoice first to preserve tax records.');
+      }
+      await deleteDoc(ref);
     } catch (error) {
+      if (error instanceof Error && !('code' in error)) throw error;
       handleFirestoreError(error, OperationType.DELETE, `workspaces/${ownerId}/sales/${id}`);
     }
   }, [requireUid]);
@@ -1404,26 +1421,49 @@ export function WorkspaceProvider({
     try {
       await runTransaction(db, async (tx) => {
         const poRef = doc(db, `workspaces/${ownerId}/purchases`, id);
-        const productUpdates: { ref: ReturnType<typeof doc>; nextStock: number }[] = [];
+        const productUpdates: {
+          ref: ReturnType<typeof doc>;
+          nextStock: number;
+          nextCost: number | null;
+        }[] = [];
 
         if (payload.status === 'received') {
           const qtyByProduct = new Map<string, number>();
+          const costTotals = new Map<string, { cost: number; qty: number }>();
           for (const item of boundedItems) {
             if (!item.productId) continue;
             qtyByProduct.set(
               item.productId,
               Math.round(((qtyByProduct.get(item.productId) || 0) + item.quantity) * 1000) / 1000
             );
+            if (item.price > 0 && item.quantity > 0) {
+              const prev = costTotals.get(item.productId) ?? { cost: 0, qty: 0 };
+              costTotals.set(item.productId, {
+                cost: prev.cost + item.price * item.quantity,
+                qty: prev.qty + item.quantity,
+              });
+            }
           }
           for (const [productId, qty] of qtyByProduct.entries()) {
             const prodRef = doc(db, `workspaces/${ownerId}/products`, productId);
             const prodSnap = await tx.get(prodRef);
             if (!prodSnap.exists()) continue;
-            if (!shouldAdjustPurchaseStock(prodSnap.data().trackStock)) continue;
-            const current = Number(prodSnap.data().stockQuantity ?? 0);
+            const prodData = prodSnap.data();
+            if (!shouldAdjustPurchaseStock(prodData.trackStock)) continue;
+            const current = Number(prodData.stockQuantity ?? 0);
+            const costEntry = costTotals.get(productId);
+            const receivedUnitCost = costEntry && costEntry.qty > 0 ? costEntry.cost / costEntry.qty : 0;
+            const nextCost = computeWeightedPurchaseCost({
+              currentStock: current,
+              currentCost: Number(prodData.purchasePrice ?? 0),
+              costConfigured: prodData.costConfigured,
+              receivedQty: qty,
+              receivedUnitCost,
+            });
             productUpdates.push({
               ref: prodRef,
               nextStock: Math.min(LIMITS.maxStock, Math.round((current + qty) * 1000) / 1000),
+              nextCost,
             });
           }
         }
@@ -1432,6 +1472,9 @@ export function WorkspaceProvider({
         for (const upd of productUpdates) {
           tx.update(upd.ref, {
             stockQuantity: upd.nextStock,
+            ...(upd.nextCost !== null
+              ? { purchasePrice: upd.nextCost, costConfigured: true }
+              : {}),
             updatedAt: serverTimestamp(),
           });
         }
@@ -1460,23 +1503,47 @@ export function WorkspaceProvider({
         }
         const liveItems = Array.isArray(poSnap.data().items) ? (poSnap.data().items as LineItem[]) : purchase.items;
         const qtyByProduct = new Map<string, number>();
+        const costTotals = new Map<string, { cost: number; qty: number }>();
         for (const item of liveItems) {
           if (!item.productId) continue;
           const q = nonNegNum(item.quantity);
           if (q <= 0) continue;
           qtyByProduct.set(item.productId, Math.round(((qtyByProduct.get(item.productId) || 0) + q) * 1000) / 1000);
+          const unitCost = nonNegNum(item.price);
+          if (unitCost > 0) {
+            const prev = costTotals.get(item.productId) ?? { cost: 0, qty: 0 };
+            costTotals.set(item.productId, {
+              cost: prev.cost + unitCost * q,
+              qty: prev.qty + q,
+            });
+          }
         }
 
-        const updates: { ref: ReturnType<typeof doc>; nextStock: number }[] = [];
+        const updates: {
+          ref: ReturnType<typeof doc>;
+          nextStock: number;
+          nextCost: number | null;
+        }[] = [];
         for (const [productId, qty] of qtyByProduct.entries()) {
           const prodRef = doc(db, `workspaces/${ownerId}/products`, productId);
           const prodSnap = await tx.get(prodRef);
           if (!prodSnap.exists()) continue;
-          if (!shouldAdjustPurchaseStock(prodSnap.data().trackStock)) continue;
-          const current = Number(prodSnap.data().stockQuantity ?? 0);
+          const prodData = prodSnap.data();
+          if (!shouldAdjustPurchaseStock(prodData.trackStock)) continue;
+          const current = Number(prodData.stockQuantity ?? 0);
+          const costEntry = costTotals.get(productId);
+          const receivedUnitCost = costEntry && costEntry.qty > 0 ? costEntry.cost / costEntry.qty : 0;
+          const nextCost = computeWeightedPurchaseCost({
+            currentStock: current,
+            currentCost: Number(prodData.purchasePrice ?? 0),
+            costConfigured: prodData.costConfigured,
+            receivedQty: qty,
+            receivedUnitCost,
+          });
           updates.push({
             ref: prodRef,
             nextStock: Math.min(LIMITS.maxStock, Math.round((current + qty) * 1000) / 1000),
+            nextCost,
           });
         }
 
@@ -1487,6 +1554,9 @@ export function WorkspaceProvider({
         for (const upd of updates) {
           tx.update(upd.ref, {
             stockQuantity: upd.nextStock,
+            ...(upd.nextCost !== null
+              ? { purchasePrice: upd.nextCost, costConfigured: true }
+              : {}),
             updatedAt: serverTimestamp(),
           });
         }

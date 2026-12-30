@@ -106,6 +106,124 @@ export function canRefundSale(sale: Pick<Sale, 'paymentStatus' | 'total' | 'refu
   return getRefundableAmount(sale) > 0;
 }
 
+export function getBilledQtyByProduct(
+  items?: readonly { productId?: string; quantity?: number }[]
+): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!Array.isArray(items)) return out;
+  for (const item of items) {
+    if (!item.productId) continue;
+    const raw = Number(item.quantity);
+    const qty = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    if (qty <= 0) continue;
+    out.set(item.productId, Math.round(((out.get(item.productId) ?? 0) + qty) * 1000) / 1000);
+  }
+  return out;
+}
+
+export function getRemainingReturnableByProduct(sale: {
+  items?: readonly { productId?: string; quantity?: number }[];
+  returnedQty?: Record<string, number>;
+}): Map<string, number> {
+  const billed = getBilledQtyByProduct(sale.items);
+  const returned = sale.returnedQty ?? {};
+  const remaining = new Map<string, number>();
+  for (const [productId, qty] of billed) {
+    const already = Math.max(0, Number(returned[productId] ?? 0) || 0);
+    remaining.set(productId, Math.max(0, Math.round((qty - already) * 1000) / 1000));
+  }
+  return remaining;
+}
+
+export function isSaleFullyReturned(sale: {
+  items?: readonly { productId?: string; quantity?: number }[];
+  returnedQty?: Record<string, number>;
+}): boolean {
+  const billed = getBilledQtyByProduct(sale.items);
+  if (billed.size === 0) return true;
+  const returned = sale.returnedQty ?? {};
+  for (const [productId, qty] of billed) {
+    if ((Number(returned[productId] ?? 0) || 0) < qty - 0.0005) return false;
+  }
+  return true;
+}
+
+export function buildRestockWantedMap(input: {
+  items?: readonly { productId?: string; quantity?: number }[];
+  returnedQty?: Record<string, number>;
+  actionType: 'cancel' | 'refund' | 'partial_refund';
+  restockLines?: readonly { productId: string; quantity: number }[];
+  maxQty?: number;
+}): Map<string, number> {
+  const maxQty = input.maxQty ?? 10_000_000;
+  const billed = getBilledQtyByProduct(input.items);
+  const returned = input.returnedQty ?? {};
+  const wanted = new Map<string, number>();
+
+  if (input.actionType === 'partial_refund') {
+    for (const line of input.restockLines ?? []) {
+      if (!line.productId) continue;
+      const already = Math.max(0, Number(returned[line.productId] ?? 0) || 0);
+      const alreadyWanted = wanted.get(line.productId) ?? 0;
+      const left = Math.max(0, (billed.get(line.productId) ?? 0) - already - alreadyWanted);
+      const rawQ = Number(line.quantity);
+      const safeQ = Number.isFinite(rawQ) && rawQ > 0 ? Math.min(rawQ, maxQty) : 0;
+      const q = Math.min(left, Math.round(safeQ * 1000) / 1000);
+      if (q > 0) wanted.set(line.productId, Math.round((alreadyWanted + q) * 1000) / 1000);
+    }
+    return wanted;
+  }
+
+  for (const [productId, qty] of billed) {
+    const already = Math.max(0, Number(returned[productId] ?? 0) || 0);
+    const left = Math.round((qty - already) * 1000) / 1000;
+    if (left > 0) wanted.set(productId, left);
+  }
+  return wanted;
+}
+
+export function calculateSuggestedPartialRefund(
+  sale: {
+    items?: readonly { productId?: string; price?: number; quantity?: number }[];
+    subtotal?: number;
+    total?: number;
+    paymentStatus?: string;
+    refundedAmount?: number;
+    returnedQty?: Record<string, number>;
+  },
+  restockLines: readonly { productId: string; quantity: number }[]
+): number {
+  const subtotal = Number(sale.subtotal) || 0;
+  const total = Number(sale.total) || 0;
+  if (subtotal <= 0 || total <= 0 || !Array.isArray(sale.items) || !restockLines.length) {
+    return 0;
+  }
+  const remainingByProduct = getRemainingReturnableByProduct(sale);
+  const priceSumByProduct = new Map<string, number>();
+  const qtySumByProduct = new Map<string, number>();
+  for (const item of sale.items) {
+    if (!item.productId) continue;
+    const price = Math.max(0, Number(item.price) || 0);
+    const qty = Math.max(0, Number(item.quantity) || 0);
+    if (qty <= 0) continue;
+    priceSumByProduct.set(item.productId, (priceSumByProduct.get(item.productId) ?? 0) + price * qty);
+    qtySumByProduct.set(item.productId, (qtySumByProduct.get(item.productId) ?? 0) + qty);
+  }
+  let share = 0;
+  for (const line of restockLines) {
+    const qtySum = qtySumByProduct.get(line.productId) ?? 0;
+    if (qtySum <= 0) continue;
+    const maxLeft = remainingByProduct.get(line.productId) ?? 0;
+    const clampedQty = Math.min(maxLeft, Math.max(0, Number(line.quantity) || 0));
+    if (clampedQty <= 0) continue;
+    const avgPrice = (priceSumByProduct.get(line.productId) ?? 0) / qtySum;
+    share += (avgPrice * clampedQty) / subtotal;
+  }
+  const suggested = roundCurrency(share * total);
+  const refundable = getRefundableAmount(sale);
+  return Math.min(refundable, Math.max(0, suggested));
+}
+
 export function getBillPermissions(settings?: Partial<WorkspaceSettings> | null) {
   const allowCancel = settings?.enableBillCancellation !== false;
   const allowRefund = settings?.enableBillRefunds !== false;

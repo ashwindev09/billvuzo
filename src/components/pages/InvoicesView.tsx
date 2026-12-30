@@ -15,18 +15,22 @@ import {
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { parseFirestoreDate } from '../../utils/date';
 import { exportRowsToCsv, formatCurrency, LIMITS } from '../../lib/validation';
-import { roundCurrency } from '../../lib/billing';
+import { calculateOutstandingBalance, roundCurrency } from '../../lib/billing';
 import { clampPageNumber } from '../../lib/auditHelpers';
 import {
   BILL_CANCEL_REASONS,
   BILL_REFUND_REASONS,
   REFUND_METHOD_OPTIONS,
+  calculateSuggestedPartialRefund,
   canCancelSale,
   canRefundSale,
+  getBilledQtyByProduct,
   getNetSaleTotal,
   getRefundableAmount,
   getRefundedAmount,
+  getRemainingReturnableByProduct,
   isInactiveSaleStatus,
+  isSaleFullyReturned,
 } from '../../lib/billPermissions';
 import { getUserFriendlyError } from '../../lib/firebase';
 import { resolveDefaultInvoiceTheme } from '../../lib/theme';
@@ -80,6 +84,7 @@ export function InvoicesView({
   const [actionReason, setActionReason] = useState('');
   const [actionNotes, setActionNotes] = useState('');
   const [restockItems, setRestockItems] = useState(true);
+  const [returnQtyDrafts, setReturnQtyDrafts] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const actionBusyRef = useRef(false);
@@ -98,7 +103,8 @@ export function InvoicesView({
     setRefundMethod('cash');
     setActionReason('');
     setActionNotes('');
-    setRestockItems(sale.restocked !== true);
+    setRestockItems(!isSaleFullyReturned(sale));
+    setReturnQtyDrafts({});
     setActionError(null);
   };
 
@@ -130,11 +136,7 @@ export function InvoicesView({
           .filter((s) => s.paymentStatus === 'paid' || s.paymentStatus === 'partial_refund')
           .reduce((sum, s) => sum + getNetSaleTotal(s), 0)
       ),
-      pending: roundCurrency(
-        active
-          .filter((s) => s.paymentStatus === 'pending' || s.paymentStatus === 'partial')
-          .reduce((sum, s) => sum + getNetSaleTotal(s), 0)
-      ),
+      pending: calculateOutstandingBalance(active),
       reversedCount: sales.filter((s) => isInactiveSaleStatus(s.paymentStatus)).length,
       count: active.length,
     };
@@ -176,6 +178,23 @@ export function InvoicesView({
       parsedAmount = remaining;
     }
 
+    const fullyReturned = isSaleFullyReturned(sale);
+    const shouldRestockNow = !fullyReturned && restockItems;
+    const remainingByProduct = getRemainingReturnableByProduct(sale);
+    const pickedRestockLines =
+      actionType === 'partial_refund'
+        ? shouldRestockNow
+          ? Object.entries(returnQtyDrafts)
+              .map(([productId, raw]) => {
+                const n = Number(raw.trim());
+                const maxLeft = remainingByProduct.get(productId) ?? 0;
+                const q = Number.isFinite(n) && n > 0 ? Math.min(maxLeft, Math.round(n * 1000) / 1000) : 0;
+                return { productId, quantity: q };
+              })
+              .filter((l) => l.quantity > 0)
+          : []
+        : undefined;
+
     actionBusyRef.current = true;
     setActionBusy(true);
     setActionError(null);
@@ -187,7 +206,8 @@ export function InvoicesView({
         refundMethod: mode === 'refund' ? refundMethod : undefined,
         reason: actionReason.trim(),
         notes: actionNotes.trim(),
-        restockItems: sale.restocked === true ? false : restockItems,
+        restockItems: shouldRestockNow,
+        restockLines: pickedRestockLines,
       });
       const restockNote = res.restocked ? ' Stock restored.' : '';
       if (mode === 'cancel') {
@@ -549,14 +569,16 @@ export function InvoicesView({
                           Cancel
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(s)}
-                        aria-label={`Delete invoice ${s.invoiceNumber}`}
-                        className="ml-auto w-10 h-10 rounded-xl flex items-center justify-center text-[#94A3B8] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
-                      >
-                        <Trash2 size={16} strokeWidth={1.85} />
-                      </button>
+                      {s.paymentStatus === 'cancelled' && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(s)}
+                          aria-label={`Delete invoice ${s.invoiceNumber}`}
+                          className="ml-auto w-10 h-10 rounded-xl flex items-center justify-center text-[#94A3B8] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                        >
+                          <Trash2 size={16} strokeWidth={1.85} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -663,15 +685,17 @@ export function InvoicesView({
                             <XCircle size={15} strokeWidth={1.75} />
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(s)}
-                          title="Delete Invoice"
-                          aria-label="Delete invoice"
-                          className="p-1.5 text-[#94A3B8] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded-[8px]"
-                        >
-                          <Trash2 size={15} strokeWidth={1.75} />
-                        </button>
+                        {s.paymentStatus === 'cancelled' && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(s)}
+                            title="Delete Invoice"
+                            aria-label="Delete invoice"
+                            className="p-1.5 text-[#94A3B8] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded-[8px]"
+                          >
+                            <Trash2 size={15} strokeWidth={1.75} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -796,7 +820,22 @@ export function InvoicesView({
           const total = roundCurrency(Number(sale.total) || 0);
           const refunded = getRefundedAmount(sale);
           const remaining = getRefundableAmount(sale);
-          const alreadyRestocked = sale.restocked === true;
+          const fullyReturned = isSaleFullyReturned(sale);
+          const billedByProduct = getBilledQtyByProduct(sale.items);
+          const remainingByProduct = getRemainingReturnableByProduct(sale);
+          const returnableProducts = Array.from(billedByProduct.entries()).map(([productId, billed]) => {
+            const sample = (sale.items ?? []).find((it) => it.productId === productId);
+            const already = Math.max(0, Number(sale.returnedQty?.[productId] ?? 0) || 0);
+            const left = remainingByProduct.get(productId) ?? 0;
+            return {
+              productId,
+              name: sample?.name || 'Item',
+              unit: sample?.unit || 'pcs',
+              billed,
+              already,
+              left,
+            };
+          });
           const reasons = mode === 'cancel' ? BILL_CANCEL_REASONS : BILL_REFUND_REASONS;
           const submitLabel =
             mode === 'cancel'
@@ -851,6 +890,7 @@ export function InvoicesView({
                       onClick={() => {
                         setRefundType('partial_refund');
                         setRefundAmountDraft('');
+                        setReturnQtyDrafts({});
                         setActionError(null);
                       }}
                       className={`min-h-[40px] sm:h-9 text-[13px] font-semibold rounded-lg transition-colors whitespace-nowrap ${
@@ -862,6 +902,61 @@ export function InvoicesView({
                       Partial Refund
                     </button>
                   </div>
+
+                  {refundType === 'partial_refund' && returnableProducts.length > 0 && (
+                    <div className="space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[12px] font-semibold text-[#0F172A]">Items being returned (optional)</p>
+                        <span className="text-[11px] text-[#64748B]">Only selected units restock</span>
+                      </div>
+                      <div className="divide-y divide-[#E2E8F0]">
+                        {returnableProducts.map((row) => (
+                          <div key={row.productId} className="py-2 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-[12.5px] font-medium text-[#0F172A] truncate">{row.name}</p>
+                              <p className="text-[11px] text-[#64748B] tabular-nums">
+                                Billed {row.billed} {row.unit}
+                                {row.already > 0 ? ` · Returned ${row.already}` : ''}
+                                {` · Left ${row.left}`}
+                              </p>
+                            </div>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              max={row.left}
+                              step="any"
+                              disabled={row.left <= 0}
+                              aria-label={`Return quantity for ${row.name}`}
+                              value={returnQtyDrafts[row.productId] ?? ''}
+                              placeholder="0"
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const nextDrafts = { ...returnQtyDrafts, [row.productId]: val };
+                                setReturnQtyDrafts(nextDrafts);
+                                const lines = Object.entries(nextDrafts)
+                                  .map(([pid, raw]) => {
+                                    const n = Number(raw.trim());
+                                    const maxLeft = remainingByProduct.get(pid) ?? 0;
+                                    const q = Number.isFinite(n) && n > 0 ? Math.min(maxLeft, n) : 0;
+                                    return { productId: pid, quantity: q };
+                                  })
+                                  .filter((l) => l.quantity > 0);
+                                const suggested = calculateSuggestedPartialRefund(sale, lines);
+                                if (suggested > 0) {
+                                  setRefundAmountDraft(String(suggested));
+                                } else if (lines.length === 0) {
+                                  setRefundAmountDraft('');
+                                }
+                                setActionError(null);
+                              }}
+                              className="w-20 h-9 px-2.5 text-right text-[12.5px] tabular-nums bg-white border border-[#CBD5E1] rounded-lg outline-none focus:border-[#2563EB] disabled:bg-[#F1F5F9] disabled:text-[#94A3B8]"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {refundType === 'partial_refund' && (
@@ -947,25 +1042,27 @@ export function InvoicesView({
                 <div className="space-y-0.5">
                   <p className="text-[13px] font-medium text-[#0F172A]">Restore product stock</p>
                   <p className="text-[12px] text-[#64748B]">
-                    {alreadyRestocked
-                      ? 'Inventory was already restored for this bill.'
-                      : 'Add billed quantities back into tracked inventory automatically.'}
+                    {fullyReturned
+                      ? 'All billed units have already been restored to inventory.'
+                      : refundType === 'partial_refund' && mode === 'refund'
+                        ? 'Restock only the returned quantities selected above.'
+                        : 'Add remaining billed quantities back into tracked inventory automatically.'}
                   </p>
                 </div>
                 <button
                   type="button"
                   role="switch"
                   aria-label="Restore product stock"
-                  aria-checked={alreadyRestocked ? false : restockItems}
-                  disabled={alreadyRestocked}
+                  aria-checked={fullyReturned ? false : restockItems}
+                  disabled={fullyReturned}
                   onClick={() => setRestockItems((v) => !v)}
                   className={`relative w-10 h-6 rounded-full transition-colors shrink-0 disabled:opacity-40 ${
-                    !alreadyRestocked && restockItems ? 'bg-[#2563EB]' : 'bg-[#E5E7EB]'
+                    !fullyReturned && restockItems ? 'bg-[#2563EB]' : 'bg-[#E5E7EB]'
                   }`}
                 >
                   <span
                     className={`absolute top-1 left-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                      !alreadyRestocked && restockItems ? 'translate-x-4' : 'translate-x-0'
+                      !fullyReturned && restockItems ? 'translate-x-4' : 'translate-x-0'
                     }`}
                   />
                 </button>
@@ -1005,8 +1102,8 @@ export function InvoicesView({
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
-        title="Delete invoice?"
-        message={`This permanently removes invoice ${deleteTarget?.invoiceNumber}. Stock counts will not be automatically reverted.`}
+        title="Delete cancelled invoice?"
+        message={`This permanently removes cancelled invoice ${deleteTarget?.invoiceNumber}.`}
         onConfirm={handleDelete}
         onCancel={() => setDeleteTarget(null)}
         loading={deleteBusy}

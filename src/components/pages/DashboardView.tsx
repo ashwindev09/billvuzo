@@ -41,8 +41,8 @@ import { CameraBarcodeScannerModal } from '../CameraBarcodeScannerModal';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { parseFirestoreDate } from '../../utils/date';
 import { formatCurrency } from '../../lib/validation';
-import { roundCurrency } from '../../lib/billing';
-import { computeProfitRollup, parseLocalMonthDate } from '../../lib/auditHelpers';
+import { calculateOutstandingBalance, roundCurrency } from '../../lib/billing';
+import { computePeriodProfitMetrics, computeProfitRollup, parseLocalMonthDate } from '../../lib/auditHelpers';
 import { getNetSaleTotal, getRefundedAmount, isInactiveSaleStatus } from '../../lib/billPermissions';
 import { getBrandPalette, isCafeThemeActive } from '../../lib/theme';
 import { cn } from '../../lib/utils';
@@ -110,7 +110,7 @@ export function DashboardView({
   onOpenInventorySearch: (query: string) => void;
   showToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }) {
-  const { settings, sales, products, clients, expenses, payroll, dataLoading } = useWorkspace();
+  const { settings, sales, products, clients, purchases, expenses, payroll, dataLoading } = useWorkspace();
   const currency = settings?.currency || '₹';
   const currencyCode = getCurrencyCode(currency);
   const isCafeTheme = isCafeThemeActive(settings?.businessType, settings?.useBlueTheme);
@@ -153,7 +153,7 @@ export function DashboardView({
     const pendingSales = sales.filter(
       (s) => s.paymentStatus === 'pending' || s.paymentStatus === 'partial'
     );
-    const pendingTotal = roundCurrency(pendingSales.reduce((acc, s) => acc + getNetSaleTotal(s), 0));
+    const pendingTotal = calculateOutstandingBalance(pendingSales);
 
     const totalExpenses = computeProfitRollup(sales, expenses, payroll).totalExpenses;
     const lowStockProducts = products.filter(
@@ -191,6 +191,10 @@ export function DashboardView({
   const flowData = useMemo(() => {
     const today = new Date();
     const activeSales = sales.filter((s) => !isInactiveSaleStatus(s.paymentStatus));
+    const collectedSales = activeSales.filter(
+      (s) => s.paymentStatus === 'paid' || s.paymentStatus === 'partial_refund'
+    );
+    const receivedPurchases = purchases.filter((p) => p.status === 'received');
     const paidPayroll = payroll.filter((p) => p.status === 'paid');
 
     const getExpenseDate = (e: { date?: string; createdAt?: unknown }) => {
@@ -218,6 +222,12 @@ export function DashboardView({
             return d.getTime() > 0 && isWithinInterval(d, { start, end });
           })
           .reduce((sum, s) => sum + getNetSaleTotal(s), 0);
+        const collected = collectedSales
+          .filter((s) => {
+            const d = parseFirestoreDate(s.createdAt);
+            return d.getTime() > 0 && isWithinInterval(d, { start, end });
+          })
+          .reduce((sum, s) => sum + getNetSaleTotal(s), 0);
         const exp =
           expenses
             .filter((e) => {
@@ -231,7 +241,13 @@ export function DashboardView({
               return d.getTime() > 0 && isWithinInterval(d, { start, end });
             })
             .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-        const val = flowMode === 'revenue' ? rev : flowMode === 'expenses' ? exp : rev - exp;
+        const poSpend = receivedPurchases
+          .filter((po) => {
+            const d = parseFirestoreDate(po.createdAt);
+            return d.getTime() > 0 && isWithinInterval(d, { start, end });
+          })
+          .reduce((sum, po) => sum + (Number(po.total) || 0), 0);
+        const val = flowMode === 'revenue' ? rev : flowMode === 'expenses' ? exp : collected - exp - poSpend;
         return {
           label: format(monthRef, 'MMM'),
           value: roundCurrency(val),
@@ -244,6 +260,12 @@ export function DashboardView({
       return Array.from({ length: 7 }).map((_, idx) => {
         const date = subDays(today, 6 - idx);
         const rev = activeSales
+          .filter((s) => {
+            const d = parseFirestoreDate(s.createdAt);
+            return d.getTime() > 0 && isSameDay(d, date);
+          })
+          .reduce((sum, s) => sum + getNetSaleTotal(s), 0);
+        const collected = collectedSales
           .filter((s) => {
             const d = parseFirestoreDate(s.createdAt);
             return d.getTime() > 0 && isSameDay(d, date);
@@ -262,7 +284,13 @@ export function DashboardView({
               return d.getTime() > 0 && isSameDay(d, date);
             })
             .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-        const val = flowMode === 'revenue' ? rev : flowMode === 'expenses' ? exp : rev - exp;
+        const poSpend = receivedPurchases
+          .filter((po) => {
+            const d = parseFirestoreDate(po.createdAt);
+            return d.getTime() > 0 && isSameDay(d, date);
+          })
+          .reduce((sum, po) => sum + (Number(po.total) || 0), 0);
+        const val = flowMode === 'revenue' ? rev : flowMode === 'expenses' ? exp : collected - exp - poSpend;
         return {
           label: format(date, 'EEE'),
           value: roundCurrency(val),
@@ -282,6 +310,12 @@ export function DashboardView({
           return d.getTime() > 0 && isWithinInterval(d, { start, end });
         })
         .reduce((sum, s) => sum + getNetSaleTotal(s), 0);
+      const collected = collectedSales
+        .filter((s) => {
+          const d = parseFirestoreDate(s.createdAt);
+          return d.getTime() > 0 && isWithinInterval(d, { start, end });
+        })
+        .reduce((sum, s) => sum + getNetSaleTotal(s), 0);
       const exp =
         expenses
           .filter((e) => {
@@ -295,14 +329,20 @@ export function DashboardView({
             return d.getTime() > 0 && isWithinInterval(d, { start, end });
           })
           .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-      const val = flowMode === 'revenue' ? rev : flowMode === 'expenses' ? exp : rev - exp;
+      const poSpend = receivedPurchases
+        .filter((po) => {
+          const d = parseFirestoreDate(po.createdAt);
+          return d.getTime() > 0 && isWithinInterval(d, { start, end });
+        })
+        .reduce((sum, po) => sum + (Number(po.total) || 0), 0);
+      const val = flowMode === 'revenue' ? rev : flowMode === 'expenses' ? exp : collected - exp - poSpend;
       return {
         label: format(endRef, 'dd MMM'),
         value: roundCurrency(val),
         rawValue: roundCurrency(val),
       };
     });
-  }, [sales, expenses, payroll, flowMode, flowPeriod]);
+  }, [sales, purchases, expenses, payroll, flowMode, flowPeriod]);
 
   const flowTotal = useMemo(
     () => roundCurrency(flowData.reduce((sum, b) => sum + b.rawValue, 0)),
@@ -363,35 +403,31 @@ export function DashboardView({
           const d = parseFirestoreDate(s.createdAt);
           return d.getTime() > 0 && isWithinInterval(d, { start, end });
         });
-        const rev = periodSales.reduce((sum, s) => sum + getNetSaleTotal(s), 0);
-        const exp =
-          expenses
-            .filter((e) => {
-              const rawDate = typeof e.date === 'string' ? e.date : '';
-              const hasTime = rawDate.includes('T') || rawDate.includes(':');
-              let d = getExpenseDate(e);
-              if (!hasTime && d.getTime() > 0 && isSameDay(d, today)) {
-                const created = parseFirestoreDate(e.createdAt);
-                if (created.getTime() > 0 && isSameDay(created, today)) {
-                  d = created;
-                }
-              }
-              return d.getTime() > 0 && isWithinInterval(d, { start, end });
-            })
-            .reduce((sum, e) => sum + (Number(e.amount) || 0), 0) +
-          paidPayroll
-            .filter((p) => {
-              const d = getPayrollDate(p);
-              return d.getTime() > 0 && isWithinInterval(d, { start, end });
-            })
-            .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-        const net = rev - exp;
+        const periodExpenses = expenses.filter((e) => {
+          const rawDate = typeof e.date === 'string' ? e.date : '';
+          const hasTime = rawDate.includes('T') || rawDate.includes(':');
+          let d = getExpenseDate(e);
+          if (!hasTime && d.getTime() > 0 && isSameDay(d, today)) {
+            const created = parseFirestoreDate(e.createdAt);
+            if (created.getTime() > 0 && isSameDay(created, today)) {
+              d = created;
+            }
+          }
+          return d.getTime() > 0 && isWithinInterval(d, { start, end });
+        });
+        const periodPayroll = paidPayroll.filter((p) => {
+          const d = getPayrollDate(p);
+          return d.getTime() > 0 && isWithinInterval(d, { start, end });
+        });
+        const pm = computePeriodProfitMetrics(periodSales, periodExpenses, periodPayroll);
         return {
           label: format(start, 'ha'),
           fullLabel: `${format(today, 'EEE, MMM dd')} · ${format(start, 'h a')} - ${format(labelEnd, 'h a')}`,
-          revenue: roundCurrency(rev),
-          expenses: roundCurrency(exp),
-          net: roundCurrency(net),
+          revenue: pm.grossSales,
+          expenses: pm.totalExpenses,
+          cogs: pm.cogs,
+          missingCostItems: pm.missingCostItems,
+          net: pm.netProfit,
           salesCount: periodSales.length,
         };
       });
@@ -406,27 +442,23 @@ export function DashboardView({
           const d = parseFirestoreDate(s.createdAt);
           return d.getTime() > 0 && isWithinInterval(d, { start, end });
         });
-        const rev = periodSales.reduce((sum, s) => sum + getNetSaleTotal(s), 0);
-        const exp =
-          expenses
-            .filter((e) => {
-              const d = getExpenseDate(e);
-              return d.getTime() > 0 && isWithinInterval(d, { start, end });
-            })
-            .reduce((sum, e) => sum + (Number(e.amount) || 0), 0) +
-          paidPayroll
-            .filter((p) => {
-              const d = getPayrollDate(p);
-              return d.getTime() > 0 && isWithinInterval(d, { start, end });
-            })
-            .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-        const net = rev - exp;
+        const periodExpenses = expenses.filter((e) => {
+          const d = getExpenseDate(e);
+          return d.getTime() > 0 && isWithinInterval(d, { start, end });
+        });
+        const periodPayroll = paidPayroll.filter((p) => {
+          const d = getPayrollDate(p);
+          return d.getTime() > 0 && isWithinInterval(d, { start, end });
+        });
+        const pm = computePeriodProfitMetrics(periodSales, periodExpenses, periodPayroll);
         return {
           label: format(monthRef, 'MMM'),
           fullLabel: format(monthRef, 'MMMM yyyy'),
-          revenue: roundCurrency(rev),
-          expenses: roundCurrency(exp),
-          net: roundCurrency(net),
+          revenue: pm.grossSales,
+          expenses: pm.totalExpenses,
+          cogs: pm.cogs,
+          missingCostItems: pm.missingCostItems,
+          net: pm.netProfit,
           salesCount: periodSales.length,
         };
       });
@@ -441,27 +473,23 @@ export function DashboardView({
           const d = parseFirestoreDate(s.createdAt);
           return d.getTime() > 0 && isWithinInterval(d, { start, end });
         });
-        const rev = periodSales.reduce((sum, s) => sum + getNetSaleTotal(s), 0);
-        const exp =
-          expenses
-            .filter((e) => {
-              const d = getExpenseDate(e);
-              return d.getTime() > 0 && isWithinInterval(d, { start, end });
-            })
-            .reduce((sum, e) => sum + (Number(e.amount) || 0), 0) +
-          paidPayroll
-            .filter((p) => {
-              const d = getPayrollDate(p);
-              return d.getTime() > 0 && isWithinInterval(d, { start, end });
-            })
-            .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-        const net = rev - exp;
+        const periodExpenses = expenses.filter((e) => {
+          const d = getExpenseDate(e);
+          return d.getTime() > 0 && isWithinInterval(d, { start, end });
+        });
+        const periodPayroll = paidPayroll.filter((p) => {
+          const d = getPayrollDate(p);
+          return d.getTime() > 0 && isWithinInterval(d, { start, end });
+        });
+        const pm = computePeriodProfitMetrics(periodSales, periodExpenses, periodPayroll);
         return {
           label: format(endRef, 'dd MMM'),
           fullLabel: `${format(start, 'MMM dd')} - ${format(end, 'MMM dd')}`,
-          revenue: roundCurrency(rev),
-          expenses: roundCurrency(exp),
-          net: roundCurrency(net),
+          revenue: pm.grossSales,
+          expenses: pm.totalExpenses,
+          cogs: pm.cogs,
+          missingCostItems: pm.missingCostItems,
+          net: pm.netProfit,
           salesCount: periodSales.length,
         };
       });
@@ -474,27 +502,23 @@ export function DashboardView({
         const d = parseFirestoreDate(s.createdAt);
         return d.getTime() > 0 && isSameDay(d, date);
       });
-      const rev = periodSales.reduce((sum, s) => sum + getNetSaleTotal(s), 0);
-      const exp =
-        expenses
-          .filter((e) => {
-            const d = getExpenseDate(e);
-            return d.getTime() > 0 && isSameDay(d, date);
-          })
-          .reduce((sum, e) => sum + (Number(e.amount) || 0), 0) +
-        paidPayroll
-          .filter((p) => {
-            const d = getPayrollDate(p);
-            return d.getTime() > 0 && isSameDay(d, date);
-          })
-          .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-      const net = rev - exp;
+      const periodExpenses = expenses.filter((e) => {
+        const d = getExpenseDate(e);
+        return d.getTime() > 0 && isSameDay(d, date);
+      });
+      const periodPayroll = paidPayroll.filter((p) => {
+        const d = getPayrollDate(p);
+        return d.getTime() > 0 && isSameDay(d, date);
+      });
+      const pm = computePeriodProfitMetrics(periodSales, periodExpenses, periodPayroll);
       return {
         label: format(date, 'EEE'),
         fullLabel: format(date, 'EEEE, MMM dd'),
-        revenue: roundCurrency(rev),
-        expenses: roundCurrency(exp),
-        net: roundCurrency(net),
+        revenue: pm.grossSales,
+        expenses: pm.totalExpenses,
+        cogs: pm.cogs,
+        missingCostItems: pm.missingCostItems,
+        net: pm.netProfit,
         salesCount: periodSales.length,
       };
     });
@@ -508,9 +532,17 @@ export function DashboardView({
     () => roundCurrency(trendData.reduce((sum, d) => sum + d.expenses, 0)),
     [trendData]
   );
+  const trendTotalCogs = useMemo(
+    () => roundCurrency(trendData.reduce((sum, d) => sum + d.cogs, 0)),
+    [trendData]
+  );
+  const trendMissingCostItems = useMemo(
+    () => trendData.reduce((sum, d) => sum + d.missingCostItems, 0),
+    [trendData]
+  );
   const trendNetProfit = useMemo(
-    () => roundCurrency(trendTotalRevenue - trendTotalExpenses),
-    [trendTotalRevenue, trendTotalExpenses]
+    () => roundCurrency(trendData.reduce((sum, d) => sum + d.net, 0)),
+    [trendData]
   );
 
   const peakIndex = useMemo(() => {
@@ -813,6 +845,13 @@ export function DashboardView({
             <p className={cn('font-bold tabular-nums text-[13px] sm:text-[15px] truncate', trendNetProfit >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]')}>
               {formatCurrency(trendNetProfit, currency)}
             </p>
+            <p className="text-[10.5px] text-[#64748B] truncate">
+              {trendMissingCostItems > 0
+                ? `Ex-GST · Cost not set for ${trendMissingCostItems} item${trendMissingCostItems === 1 ? '' : 's'}`
+                : trendTotalCogs > 0
+                  ? `Ex-GST · COGS ${formatCurrency(trendTotalCogs, currency)}`
+                  : 'Ex-GST'}
+            </p>
           </div>
         </div>
 
@@ -888,8 +927,16 @@ export function DashboardView({
                           {formatCurrency(d.expenses, currency)}
                         </span>
                       </div>
+                      {d.cogs > 0 && (
+                        <div className="flex items-center justify-between gap-3 text-[12px]">
+                          <span style={{ color: palette.tooltipMutedText }}>COGS</span>
+                          <span className="font-semibold tabular-nums text-white/95">
+                            {formatCurrency(d.cogs, currency)}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between gap-3 text-[12px] pt-1 border-t border-white/20">
-                        <span style={{ color: palette.tooltipMutedText }}>Net Profit</span>
+                        <span style={{ color: palette.tooltipMutedText }}>Net Profit (Ex-GST)</span>
                         <span
                           className="font-bold tabular-nums"
                           style={{ color: d.net >= 0 ? palette.tooltipPositiveText : palette.tooltipNegativeText }}
@@ -897,6 +944,11 @@ export function DashboardView({
                           {formatCurrency(d.net, currency)}
                         </span>
                       </div>
+                      {d.missingCostItems > 0 && (
+                        <p className="text-[10.5px]" style={{ color: palette.tooltipMutedText }}>
+                          Cost not set for {d.missingCostItems} item{d.missingCostItems === 1 ? '' : 's'}
+                        </p>
+                      )}
                     </div>
                   );
                 }}
@@ -1120,6 +1172,11 @@ export function DashboardView({
                 <p className="text-[26px] sm:text-[32px] leading-tight font-bold tracking-[-0.025em] tabular-nums text-[#0F172A]">
                   {formatCurrency(flowTotal, currency)}
                 </p>
+                {flowMode === 'net' && (
+                  <p className="text-[11px] text-[#64748B]">
+                    Collected − refunds − expenses − received purchase orders
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center gap-2 self-start flex-wrap">
@@ -1178,7 +1235,7 @@ export function DashboardView({
                 [
                   { id: 'revenue', label: 'Revenue' },
                   { id: 'expenses', label: 'Expenses' },
-                  { id: 'net', label: 'Net Profit' },
+                  { id: 'net', label: 'Net Cash' },
                 ] as const
               ).map((tab) => (
                 <button

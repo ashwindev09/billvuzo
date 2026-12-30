@@ -8,7 +8,7 @@ import { StandardInvoice } from '../src/components/StandardInvoice.tsx';
 import { ThermalInvoice } from '../src/components/ThermalInvoice.tsx';
 import { AdminOverviewView } from '../src/components/admin/AdminOverviewView.tsx';
 import { AdminAnalyticsView } from '../src/components/admin/AdminAnalyticsView.tsx';
-import { deriveEffectiveTaxRate } from '../src/lib/billing.ts';
+import { calculateOutstandingBalance, deriveEffectiveTaxRate } from '../src/lib/billing.ts';
 import {
   applyAddToCart,
   applyCartQtyDelta,
@@ -18,7 +18,9 @@ import {
   calculateInvoiceTaxableValue,
   clampPageNumber,
   commitPosCartQtyBlur,
+  computePeriodProfitMetrics,
   computeProfitRollup,
+  computeWeightedPurchaseCost,
   formatLocalDateKey,
   formatLocalMonthKey,
   isPayrollPeriodInRange,
@@ -1422,7 +1424,7 @@ test('Cancel and refund bills require no permission or PIN, support partial/full
   assert.match(invoicesSrc, /Partial Refund/);
   assert.match(invoicesSrc, /Reason \(optional\)/);
   assert.match(invoicesSrc, /Restore product stock/);
-  assert.match(invoicesSrc, /setRestockItems\(sale\.restocked !== true\)/);
+  assert.match(invoicesSrc, /setRestockItems\(!isSaleFullyReturned\(sale\)\)/);
   assert.match(invoicesSrc, /'partial_refund',\s*'refunded',\s*'cancelled'/);
   assert.match(invoicesSrc, /canRefundSale\(s\)/);
   assert.match(invoicesSrc, /canCancelSale\(s\)/);
@@ -2034,6 +2036,203 @@ test('public repo hygiene: firebase-applet-config.json is gitignored and example
     assert.equal(v, '', `Expected empty placeholder for ${k}`);
   }
   assert.doesNotMatch(read('.env.example'), /AIza|GOCSPX|sk-/);
+});
+
+test('FIX-1: partial refunds restock only selected quantities and suggest proportional refund', async () => {
+  const {
+    buildRestockWantedMap,
+    calculateSuggestedPartialRefund,
+    getRemainingReturnableByProduct,
+    isSaleFullyReturned,
+  } = await import('../src/lib/billPermissions.ts');
+
+  const sale = {
+    items: [{ productId: 'p1', name: 'Widget', price: 100, quantity: 2 }],
+    subtotal: 200,
+    total: 212.4,
+    paymentStatus: 'paid',
+    refundedAmount: 0,
+    returnedQty: {} as Record<string, number>,
+  };
+
+  // Partial refund with no selected lines does not restock anything
+  assert.equal(
+    buildRestockWantedMap({
+      items: sale.items,
+      returnedQty: sale.returnedQty,
+      actionType: 'partial_refund',
+      restockLines: [],
+    }).size,
+    0
+  );
+
+  // Returning 1 of 2 units restocks 1 and suggests proportional ₹106.20
+  const suggested1 = calculateSuggestedPartialRefund(sale, [{ productId: 'p1', quantity: 1 }]);
+  assert.equal(suggested1, 106.2);
+  const firstWanted = buildRestockWantedMap({
+    items: sale.items,
+    returnedQty: sale.returnedQty,
+    actionType: 'partial_refund',
+    restockLines: [{ productId: 'p1', quantity: 1 }],
+  });
+  assert.equal(firstWanted.get('p1'), 1);
+
+  const afterFirst = { ...sale, paymentStatus: 'partial_refund', refundedAmount: 106.2, returnedQty: { p1: 1 } };
+  assert.equal(isSaleFullyReturned(afterFirst), false);
+  assert.equal(getRemainingReturnableByProduct(afterFirst).get('p1'), 1);
+
+  // Second partial refund of 1 unit restocks remaining 1 (clamped) and completes return
+  const secondWanted = buildRestockWantedMap({
+    items: afterFirst.items,
+    returnedQty: afterFirst.returnedQty,
+    actionType: 'partial_refund',
+    restockLines: [{ productId: 'p1', quantity: 5 }],
+  });
+  assert.equal(secondWanted.get('p1'), 1);
+  assert.equal(isSaleFullyReturned({ ...afterFirst, returnedQty: { p1: 2 } }), true);
+
+  // Cancelling after partial return only restocks unreturned quantity
+  const cancelRemaining = buildRestockWantedMap({
+    items: afterFirst.items,
+    returnedQty: afterFirst.returnedQty,
+    actionType: 'cancel',
+  });
+  assert.equal(cancelRemaining.get('p1'), 1);
+
+  // Contract checks across types, blueprint, rules, context, and UI
+  const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+  assert.match(read('src/types.ts'), /returnedQty\?: Record<string, number>/);
+  assert.match(read('firebase-blueprint.json'), /"returnedQty": \{ "type": "object" \}/);
+  assert.match(read('firestore.rules'), /'returnedQty'/);
+  assert.match(read('src/context/WorkspaceContext.tsx'), /buildRestockWantedMap/);
+  assert.match(read('src/components/pages/InvoicesView.tsx'), /Items being returned \(optional\)/);
+  assert.match(read('src/components/pages/InvoicesView.tsx'), /calculateSuggestedPartialRefund/);
+});
+
+test('FIX-2: customer balance includes unpaid invoices across directory, dashboard, and invoices', () => {
+  assert.equal(calculateOutstandingBalance([{ paymentStatus: 'pending', total: 118 }]), 118);
+  assert.equal(calculateOutstandingBalance([{ paymentStatus: 'paid', total: 118 }]), 0);
+  assert.equal(
+    calculateOutstandingBalance([{ paymentStatus: 'partial', total: 118, refundedAmount: 18 }]),
+    100
+  );
+  assert.equal(
+    calculateOutstandingBalance([
+      { paymentStatus: 'pending', total: 118 },
+      { paymentStatus: 'cancelled', total: 500 },
+      { paymentStatus: 'refunded', total: 200, refundedAmount: 200 },
+    ]),
+    118
+  );
+
+  const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+  const dirSrc = read('src/components/pages/DirectoryViews.tsx');
+  assert.match(dirSrc, /calculateOutstandingBalance/);
+  assert.match(dirSrc, /Unpaid bills/);
+  assert.match(dirSrc, /Starting amount only; unpaid invoices are added automatically\./);
+  assert.match(read('src/components/pages/DashboardView.tsx'), /calculateOutstandingBalance\(pendingSales\)/);
+  assert.match(read('src/components/pages/InvoicesView.tsx'), /calculateOutstandingBalance\(active\)/);
+});
+
+test('FIX-3: dashboard profit excludes GST, subtracts COGS, surfaces missing costs, and net cash subtracts received POs', () => {
+  const metrics = computePeriodProfitMetrics(
+    [
+      {
+        paymentStatus: 'paid',
+        total: 1180,
+        taxAmount: 180,
+        items: [
+          { productId: 'p1', costPrice: 300, costKnown: true, quantity: 2 },
+          { productId: 'p2', costPrice: 0, costKnown: false, quantity: 1 },
+        ],
+      },
+      {
+        paymentStatus: 'partial_refund',
+        total: 590,
+        taxAmount: 90,
+        refundedAmount: 295,
+        returnedQty: { p1: 1 },
+        items: [{ productId: 'p1', costPrice: 100, costKnown: true, quantity: 2 }],
+      },
+      {
+        paymentStatus: 'cancelled',
+        total: 999,
+        taxAmount: 150,
+        items: [{ productId: 'p3', costPrice: 50, costKnown: true, quantity: 1 }],
+      },
+    ],
+    [{ amount: 100 }],
+    [{ status: 'paid', amount: 50 }]
+  );
+
+  // Gross net sales = 1180 + (590 - 295) = 1475; tax = 180 + 45 = 225; ex-GST = 1250
+  assert.equal(metrics.grossSales, 1475);
+  assert.equal(metrics.totalTax, 225);
+  assert.equal(metrics.netSalesExGst, 1250);
+  // COGS = (300 * 2) + (100 * (2 - 1)) = 700
+  assert.equal(metrics.cogs, 700);
+  // Expenses = 100 + 50 = 150; Net profit = 1250 - 700 - 150 = 400
+  assert.equal(metrics.totalExpenses, 150);
+  assert.equal(metrics.netProfit, 400);
+  // One unique item missing cost (p2)
+  assert.equal(metrics.missingCostItems, 1);
+
+  const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+  const dashSrc = read('src/components/pages/DashboardView.tsx');
+  assert.match(dashSrc, /computePeriodProfitMetrics/);
+  assert.match(dashSrc, /Cost not set for/);
+  assert.match(dashSrc, /collected - exp - poSpend/);
+  assert.match(dashSrc, /Net Cash/);
+  assert.match(dashSrc, /Collected − refunds − expenses − received purchase orders/);
+});
+
+test('FIX-4: purchase cost uses weighted average and PO form does not fall back to sellingPrice', () => {
+  assert.equal(
+    computeWeightedPurchaseCost({
+      currentStock: 0,
+      currentCost: 0,
+      costConfigured: false,
+      receivedQty: 10,
+      receivedUnitCost: 50,
+    }),
+    50
+  );
+  assert.equal(
+    computeWeightedPurchaseCost({
+      currentStock: 10,
+      currentCost: 100,
+      costConfigured: true,
+      receivedQty: 10,
+      receivedUnitCost: 200,
+    }),
+    150
+  );
+  assert.equal(
+    computeWeightedPurchaseCost({
+      currentStock: 5,
+      currentCost: 80,
+      costConfigured: true,
+      receivedQty: 5,
+      receivedUnitCost: 0,
+    }),
+    null
+  );
+
+  const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+  const poSrc = read('src/components/pages/PurchasesView.tsx');
+  assert.match(poSrc, /prod\.costConfigured !== false/);
+  assert.doesNotMatch(poSrc, /purchasePrice \|\| prod\.sellingPrice/);
+  assert.match(read('src/context/WorkspaceContext.tsx'), /computeWeightedPurchaseCost/);
+  assert.match(read('src/context/WorkspaceContext.tsx'), /costConfigured: true/);
+});
+
+test('FIX-6: non-cancelled invoices cannot be hard-deleted in UI, context, or Firestore rules', () => {
+  const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+  assert.match(read('firestore.rules'), /existing\(\)\.paymentStatus == 'cancelled'/);
+  assert.match(read('src/context/WorkspaceContext.tsx'), /Only cancelled invoices can be deleted/);
+  const invoicesSrc = read('src/components/pages/InvoicesView.tsx');
+  assert.match(invoicesSrc, /s\.paymentStatus === 'cancelled'/);
+  assert.match(invoicesSrc, /Delete cancelled invoice\?/);
 });
 
 

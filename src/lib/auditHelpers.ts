@@ -1,6 +1,6 @@
 import { LineItem } from '../types';
 import { roundCurrency } from './billing';
-import { getNetSaleTotal, isInactiveSaleStatus } from './billPermissions';
+import { getNetSaleTax, getNetSaleTotal, isInactiveSaleStatus } from './billPermissions';
 import { LIMITS } from './validation';
 
 export const PROFIT_SYNC_COLLECTIONS = ['sales', 'expenses', 'payroll'] as const;
@@ -32,6 +32,106 @@ export function computeProfitRollup(
   const totalExpenses = roundCurrency(operatingExpenses + paidPayroll);
   const totalProfit = roundCurrency(totalRevenue - totalExpenses);
   return { totalRevenue, totalExpenses, totalProfit };
+}
+
+export interface DetailedProfitMetrics {
+  grossSales: number;
+  netSalesExGst: number;
+  totalTax: number;
+  cogs: number;
+  totalExpenses: number;
+  netProfit: number;
+  missingCostItems: number;
+}
+
+export function computePeriodProfitMetrics(
+  sales: {
+    paymentStatus?: string;
+    total?: number;
+    taxAmount?: number;
+    refundedAmount?: number;
+    items?: readonly { productId?: string; costPrice?: number; costKnown?: boolean; quantity?: number }[];
+    returnedQty?: Record<string, number>;
+  }[],
+  expenses: { amount?: number }[],
+  payroll: { status?: string; amount?: number }[]
+): DetailedProfitMetrics {
+  let grossSales = 0;
+  let totalTax = 0;
+  let cogs = 0;
+  const missingCostProductIds = new Set<string>();
+  let missingAnonCount = 0;
+
+  for (const s of sales) {
+    if (isInactiveSaleStatus(s.paymentStatus)) continue;
+    const netTotal = getNetSaleTotal(s);
+    const netTax = getNetSaleTax(s);
+    grossSales += netTotal;
+    totalTax += netTax;
+
+    const origTotal = Number(s.total) || 0;
+    const retainedRatio = origTotal > 0 ? Math.min(1, Math.max(0, netTotal / origTotal)) : 1;
+
+    for (const item of s.items ?? []) {
+      const qty = Math.max(0, Number(item.quantity) || 0);
+      if (qty <= 0) continue;
+      const costKnown = item.costKnown === true || (Number(item.costPrice) || 0) > 0;
+      if (costKnown) {
+        const unitCost = Math.max(0, Number(item.costPrice) || 0);
+        const returned = item.productId ? Math.max(0, Number(s.returnedQty?.[item.productId] ?? 0) || 0) : 0;
+        const effectiveQty = returned > 0 ? Math.max(0, qty - returned) : qty * retainedRatio;
+        cogs += unitCost * effectiveQty;
+      } else {
+        if (item.productId) missingCostProductIds.add(item.productId);
+        else missingAnonCount += 1;
+      }
+    }
+  }
+
+  const operatingExpenses = expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+  const paidPayroll = payroll
+    .filter((p) => p.status === 'paid')
+    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+
+  const roundedGross = roundCurrency(grossSales);
+  const roundedTax = roundCurrency(totalTax);
+  const netSalesExGst = Math.max(0, roundCurrency(roundedGross - roundedTax));
+  const roundedCogs = roundCurrency(cogs);
+  const totalExpenses = roundCurrency(operatingExpenses + paidPayroll);
+  const netProfit = roundCurrency(netSalesExGst - roundedCogs - totalExpenses);
+
+  return {
+    grossSales: roundedGross,
+    netSalesExGst,
+    totalTax: roundedTax,
+    cogs: roundedCogs,
+    totalExpenses,
+    netProfit,
+    missingCostItems: missingCostProductIds.size + missingAnonCount,
+  };
+}
+
+export function computeWeightedPurchaseCost(input: {
+  currentStock: number;
+  currentCost: number;
+  costConfigured?: boolean;
+  receivedQty: number;
+  receivedUnitCost: number;
+}): number | null {
+  const recQty = Number(input.receivedQty);
+  const recCost = Number(input.receivedUnitCost);
+  if (!Number.isFinite(recQty) || recQty <= 0 || !Number.isFinite(recCost) || recCost <= 0) {
+    return null;
+  }
+  const curStock = Number(input.currentStock);
+  const curCost = Number(input.currentCost);
+  const hasExistingCost =
+    input.costConfigured !== false && Number.isFinite(curCost) && curCost > 0 && Number.isFinite(curStock) && curStock > 0;
+  if (!hasExistingCost) {
+    return roundCurrency(recCost);
+  }
+  const totalQty = curStock + recQty;
+  return totalQty > 0 ? roundCurrency((curStock * curCost + recQty * recCost) / totalQty) : roundCurrency(recCost);
 }
 
 export interface CartAddProductInput {

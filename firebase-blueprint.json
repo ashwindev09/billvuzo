@@ -179,6 +179,7 @@
         "refundReason": { "type": "string", "maxLength": 200 },
         "cancelReason": { "type": "string", "maxLength": 200 },
         "restocked": { "type": "boolean" },
+        "returnedQty": { "type": "object" },
         "actionBy": { "type": "string", "maxLength": 120 },
         "actionAt": { "type": "string", "format": "date-time" },
         "branchId": { "type": "string", "maxLength": 128 },

@@ -151,6 +151,11 @@ export function PurchasesView({ onNotify }: PurchasesViewProps) {
       delete next[prod.id];
       return next;
     });
+    const hasCost = prod.costConfigured !== false && Number(prod.purchasePrice) > 0;
+    const isAlreadyInList = items.some((i) => i.productId === prod.id);
+    if (!isAlreadyInList && !hasCost) {
+      setPriceDrafts((prev) => ({ ...prev, [prod.id]: '' }));
+    }
     setItems((prev) => {
       const existing = prev.find((i) => i.productId === prod.id);
       if (existing) {
@@ -165,7 +170,7 @@ export function PurchasesView({ onNotify }: PurchasesViewProps) {
           name: prod.name,
           sku: prod.sku,
           unit: prod.unit || 'pcs',
-          price: Number(prod.purchasePrice) || Number(prod.sellingPrice) || 0,
+          price: hasCost ? Number(prod.purchasePrice) : 0,
           quantity: 1,
         },
       ];
@@ -705,6 +710,7 @@ export function PurchasesView({ onNotify }: PurchasesViewProps) {
                         onChange={(e) => handlePriceDraftChange(item.productId, e.target.value)}
                         onBlur={() => handlePriceDraftBlur(item)}
                         aria-label={`Unit cost for ${item.name}`}
+                        placeholder="Cost"
                         className="w-24 h-9 sm:h-8 px-2 text-right text-xs tabular-nums border border-[#E5E7EB] rounded-[8px] outline-none focus:border-[#2563EB]"
                         title="Unit cost"
                       />

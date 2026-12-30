@@ -176,6 +176,7 @@ export interface Sale {
   refundReason?: string;
   cancelReason?: string;
   restocked?: boolean;
+  returnedQty?: Record<string, number>;
   actionBy?: string;
   actionAt?: any;
   branchId?: string;

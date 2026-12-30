@@ -13,7 +13,7 @@ import {
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { Branch, Client, EntityStatus, Supplier, Warehouse } from '../../types';
 import { exportRowsToCsv, formatCurrency } from '../../lib/validation';
-import { roundCurrency } from '../../lib/billing';
+import { calculateOutstandingBalance, roundCurrency } from '../../lib/billing';
 import { parseDraftNumber } from '../../lib/auditHelpers';
 import { getUserFriendlyError } from '../../lib/firebase';
 import {
@@ -37,7 +37,7 @@ interface NotifyProps {
 }
 
 export function ClientsView({ onNotify }: NotifyProps) {
-  const { settings, clients, branches, dataLoading, saveClient, deleteClient } = useWorkspace();
+  const { settings, clients, sales, branches, dataLoading, saveClient, deleteClient } = useWorkspace();
   const currency = settings?.currency || '₹';
 
   const [search, setSearch] = useState('');
@@ -66,9 +66,27 @@ export function ClientsView({ onNotify }: NotifyProps) {
     );
   }, [clients, search]);
 
+  const outstandingByClient = useMemo(() => {
+    const byClient = new Map<string, typeof sales>();
+    for (const s of sales) {
+      if (!s.clientId) continue;
+      const list = byClient.get(s.clientId) ?? [];
+      list.push(s);
+      byClient.set(s.clientId, list);
+    }
+    const out = new Map<string, number>();
+    for (const [id, list] of byClient) {
+      out.set(id, calculateOutstandingBalance(list));
+    }
+    return out;
+  }, [sales]);
+
+  const clientBalance = (c: Client) =>
+    roundCurrency((Number(c.balance) || 0) + (outstandingByClient.get(c.id) ?? 0));
+
   const totalBalance = useMemo(
-    () => roundCurrency(clients.reduce((sum, c) => sum + (Number(c.balance) || 0), 0)),
-    [clients]
+    () => roundCurrency(clients.reduce((sum, c) => sum + clientBalance(c), 0)),
+    [clients, outstandingByClient]
   );
 
   const handleSave = async (e: React.FormEvent) => {
@@ -144,14 +162,20 @@ export function ClientsView({ onNotify }: NotifyProps) {
   const handleExport = () => {
     if (!filtered.length) return;
     exportRowsToCsv(
-      filtered.map((c) => ({
-        Name: c.name,
-        Email: c.email || '',
-        Phone: c.phone || '',
-        TaxID: c.taxId || '',
-        Address: c.address || '',
-        Balance: Number(c.balance) || 0,
-      })),
+      filtered.map((c) => {
+        const opening = Number(c.balance) || 0;
+        const unpaid = outstandingByClient.get(c.id) ?? 0;
+        return {
+          Name: c.name,
+          Email: c.email || '',
+          Phone: c.phone || '',
+          TaxID: c.taxId || '',
+          Address: c.address || '',
+          OpeningBalance: opening,
+          UnpaidInvoices: unpaid,
+          Balance: roundCurrency(opening + unpaid),
+        };
+      }),
       'billvuz-customers.csv'
     );
   };
@@ -235,8 +259,13 @@ export function ClientsView({ onNotify }: NotifyProps) {
                       Balance
                     </span>
                     <span className="text-[14px] font-bold text-[#0F172A] tabular-nums">
-                      {formatCurrency(c.balance || 0, currency)}
+                      {formatCurrency(clientBalance(c), currency)}
                     </span>
+                    {(outstandingByClient.get(c.id) ?? 0) > 0 && (
+                      <span className="block text-[10.5px] text-[#64748B] tabular-nums mt-0.5">
+                        Opening {formatCurrency(Number(c.balance) || 0, currency)} · Unpaid {formatCurrency(outstandingByClient.get(c.id) ?? 0, currency)}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 pt-1">
@@ -287,7 +316,12 @@ export function ClientsView({ onNotify }: NotifyProps) {
                       {c.taxId || '—'}
                     </td>
                     <td className="py-3.5 px-4 text-right tabular-nums font-medium text-[#0F172A]">
-                      {formatCurrency(c.balance || 0, currency)}
+                      <div>{formatCurrency(clientBalance(c), currency)}</div>
+                      {(outstandingByClient.get(c.id) ?? 0) > 0 && (
+                        <div className="text-[11px] font-normal text-[#64748B]">
+                          Opening {formatCurrency(Number(c.balance) || 0, currency)} · Unpaid bills {formatCurrency(outstandingByClient.get(c.id) ?? 0, currency)}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="inline-flex items-center gap-1">
@@ -403,6 +437,9 @@ export function ClientsView({ onNotify }: NotifyProps) {
                 placeholder="0"
                 className={`${inputClass} font-mono`}
               />
+              <p className="text-[11px] text-[#64748B] mt-1">
+                Starting amount only; unpaid invoices are added automatically.
+              </p>
             </div>
           </div>
           {branches.length > 0 && (
