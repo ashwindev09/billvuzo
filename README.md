@@ -20,8 +20,7 @@
   <a href="#-features">Features</a> ·
   <a href="#-how-it-was-built">How It Was Built</a> ·
   <a href="#-tools--tech-stack">Tech Stack</a> ·
-  <a href="#-quick-start">Quick Start</a> ·
-  <a href="#-security--github-checklist">Security</a>
+  <a href="#-quick-start">Quick Start</a>
 </p>
 
 </div>
@@ -31,6 +30,22 @@
 ## 💚 Why Billvuz Is Free for Everyone
 
 Many small shops, cafes, freelancers, and growing businesses face expensive monthly billing subscriptions, invoice caps, and locked essential features. **Billvuz** was created to remove those barriers—giving everyone a fast, reliable, cloud-synced billing, POS, and GST invoicing workspace with unlimited products, customers, and invoices **completely free forever**, with no trials, hidden fees, or credit card required.
+
+---
+
+## 🖥️ Dashboard Preview
+
+### Retail Mode (Royal Blue)
+
+<div align="center">
+  <img src="public/assets/aistudio/image_97eb4f77.png" alt="Billvuz Retail Mode Dashboard Preview" width="100%" />
+</div>
+
+### Cafe Mode (Crimson Red)
+
+<div align="center">
+  <img src="docs/images/billvuz-cafe-dashboard.jpg" alt="Billvuz Cafe Mode Dashboard Preview" width="100%" />
+</div>
 
 ---
 
@@ -106,86 +121,15 @@ Billvuz was **planned using ChatGPT**, then **built and verified in Google AI St
 
 ## 🚀 Quick Start
 
-### Prerequisites
+No installation needed — open the live app directly in your browser:
 
-- **Node.js** 20+
-- A **Firebase** project with Cloud Firestore and Firebase Authentication enabled
-- *Optional:* A **Google Cloud OAuth 2.0** web client for live Google Sheets export
+<p align="center">
+  <a href="https://ais-pre-nsiffg5swohmymp4k6rm5h-281798802966.asia-southeast1.run.app">
+    <img src="https://img.shields.io/badge/Live%20Demo-Open%20Billvuz-2563EB?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Open Billvuz Live Demo" />
+  </a>
+</p>
 
-### Installation
-
-```bash
-# 1. Install dependencies
-npm install
-
-# 2. Create local environment file (optional, for Google Sheets export)
-cp .env.example .env
-
-# 3. Start development server on http://localhost:3000
-npm run dev
-```
-
-### Environment Variables
-
-```env
-GOOGLE_CLIENT_ID=your-google-oauth-client-id
-GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
-GOOGLE_REDIRECT_URI=https://your-app-domain/api/auth/google/callback
-APP_URL=https://your-app-domain
-```
-
-> Never commit `.env` files, private keys, or real OAuth secrets to source control.
-
-### Firebase Setup
-
-1. Point `firebase-applet-config.json` to your Firebase project and Firestore database ID.
-2. In **Firebase Console → Authentication → Sign-in method**, enable **Email/Password** (and **Google** if desired).
-3. Deploy the security rules from `firestore.rules` to your Firestore database.
-
----
-
-## 📜 Available Scripts
-
-| Command | Description |
-| :--- | :--- |
-| `npm run dev` | Start Express + Vite dev server on `http://localhost:3000` |
-| `npm run build` | Build frontend (`dist/`) and bundle backend (`dist/server.cjs`) |
-| `npm start` | Run the production server from `dist/server.cjs` |
-| `npm run lint` | Run TypeScript type checking (`tsc --noEmit`) |
-| `npm test` | Run unit, regression, and live server E2E tests (`tests/*.test.ts`) |
-| `npm run clean` | Remove build output (`dist/`) |
-
-### Running Tests & Rules Lint
-
-```bash
-# Run Firestore security rules linter
-npx eslint --no-ignore firestore.rules
-
-# Run full test suite (with dev server running on port 3000)
-npm test
-```
-
----
-
-## 🔒 Security & GitHub Checklist
-
-- **Environment-only secrets:** Private credentials (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) are loaded strictly from `process.env`.
-- **Hardened API & OAuth:** CSRF state checks (`timingSafeEqual`), same-origin validation, `no-store` caching headers, per-IP rate limiting, strict host/XML escaping, and redacted error logging.
-- **Tenant-isolated database:** Firestore rules enforce verified email on writes, workspace ownership, field allowlists, payload bounds, immutable ownership/timestamps, and admin-only routes.
-- **Safe exports & rendering:** Formula-safe CSV/Sheets cells and strict URL validation for images, OAuth redirects, and spreadsheet links.
-- **Before publishing a fork:**
-  1. Restrict your Firebase web browser API key by **HTTP referrer** in Google Cloud Console.
-  2. Update the primary admin email in `firestore.rules` and `src/lib/validation.ts` for your own deployment.
-  3. Keep `.env*`, service account JSONs, and key files ignored (already covered by `.gitignore`).
-
----
-
-## 📌 Known Limits
-
-- Live workspace queries cap real-time listeners at **200 documents** per collection.
-- Bills support up to **50 line items** per invoice.
-- Google Sheets exports are capped at **5,000 rows** per request.
-- Document numbers use collision-resistant date + random codes (e.g., `INV-261220-7K4M9Q`) rather than strict sequential counters.
+- **Live Demo / Access Link:** [https://ais-pre-nsiffg5swohmymp4k6rm5h-281798802966.asia-southeast1.run.app](https://ais-pre-nsiffg5swohmymp4k6rm5h-281798802966.asia-southeast1.run.app)
 
 ---
 
